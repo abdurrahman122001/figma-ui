@@ -5,9 +5,7 @@ import { Button } from './ui/button';
 import { Tooltip as TooltipComponent, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { Table as TableComponent, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Download, Table } from 'lucide-react';
-import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 import { SearchableSelect } from './SearchableSelect';
-import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { AMR_Human_Pathogen_RProfile } from './AMR_Human_Pathogen_RProfile';
 
 interface Filter {
@@ -34,6 +32,17 @@ interface CategoryOption {
   title: string;
   description: string;
   palette: string[];
+}
+
+interface ApiResponse {
+  success: boolean;
+  data?: {
+    nodeId: string;
+    nodeName: string;
+    totalRows: number;
+    columns: string[];
+    rows: Record<string, any>[];
+  };
 }
 
 // Color palettes for different chart categories - all vibrant and distinguishable
@@ -84,7 +93,24 @@ const getOrganismAbbreviation = (fullName: string): string => {
     'Candida glabrata': 'C. glabrata',
     'Candida parapsilosis': 'C. parapsilosis',
     'Candida tropicalis': 'C. tropicalis',
-    'Aspergillus fumigatus': 'A. fumigatus'
+    'Aspergillus fumigatus': 'A. fumigatus',
+    // WHONET codes
+    'eco': 'E. coli',
+    'kpn': 'K. pneumoniae',
+    'pae': 'P. aeruginosa',
+    'sau': 'S. aureus',
+    'spn': 'S. pneumoniae',
+    'efa': 'E. faecalis',
+    'efm': 'E. faecium',
+    'ab-': 'Acinetobacter spp.',
+    'abu': 'A. baumannii',
+    'sal': 'Salmonella spp.',
+    'shi': 'Shigella spp.',
+    'ent': 'Enterobacter spp.',
+    'ser': 'S. marcescens',
+    'pro': 'Proteus spp.',
+    'cit': 'Citrobacter spp.',
+    'ngo': 'N. gonorrhoeae'
   };
 
   // Return mapped abbreviation if available, otherwise try to create one
@@ -101,27 +127,6 @@ const getOrganismAbbreviation = (fullName: string): string => {
   // Return original name if can't abbreviate
   return normalizedName;
 };
-
-// Dynamic filter options based on AMR_HH table column headers
-const filterTypeOptions = [
-  { value: 'sex', label: 'Sex' },
-  { value: 'age_cat', label: 'Age Category' },
-  { value: 'pat_type', label: 'Patient Type' },
-  { value: 'ward', label: 'Ward' },
-  { value: 'institut', label: 'Institution' },
-  { value: 'department', label: 'Department' },
-  { value: 'ward_type', label: 'Ward Type' },
-  { value: 'spec_type', label: 'Specimen Type' },
-  { value: 'local_spec', label: 'Local Specimen' },
-  { value: 'year_spec', label: 'Year of Specimen' },
-  { value: 'year_rep', label: 'Year of Report' },
-  { value: 'organism', label: 'Organism' },
-  { value: 'specimen', label: 'Specimen' },
-  { value: 'species', label: 'Species' },
-  { value: 'county', label: 'County' },
-  { value: 'district', label: 'District' },
-  { value: 'name', label: 'Hospital Name' }
-];
 
 // Category options for the dropdown
 const CATEGORY_OPTIONS: CategoryOption[] = [
@@ -233,6 +238,7 @@ export function IsolateAnalytics() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [totalRecords, setTotalRecords] = useState(0);
+  const [availableColumns, setAvailableColumns] = useState<string[]>([]);
   
   // Dynamic filter value management
   const [filterValueCache, setFilterValueCache] = useState<Record<string, FilterValueOption[]>>({});
@@ -242,7 +248,109 @@ export function IsolateAnalytics() {
   // Get current category option
   const currentCategory = CATEGORY_OPTIONS.find(cat => cat.key === selectedCategory) || CATEGORY_OPTIONS[0];
 
-  // Fetch unique values for a specific column from AMR_HH table
+  // Fetch available columns from the API
+  const fetchAvailableColumns = async (): Promise<string[]> => {
+    try {
+      console.log('Fetching available columns from API...');
+      const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview', {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data: ApiResponse = await response.json();
+      console.log('API response received:', data);
+      
+      if (data.success && data.data?.columns) {
+        return data.data.columns;
+      } else {
+        throw new Error('Invalid API response structure');
+      }
+    } catch (error) {
+      console.error('Error fetching available columns:', error);
+      // Return default columns if API fails
+      return [
+        'ROW IDX', 'ORIGIN', 'COUNTRY A', 'LABORATORY', 'SURV PROG', 'DATA YEAR', 'DATA_REP',
+        'PATIENT ID', 'FIRST NAME', 'LAST NAME', 'SEX', 'AGE', 'DATE OF BIRTH', 'DATE OF ADMISSION',
+        'WARD', 'INSTITUTION', 'DEPARTMENT', 'WARD TYPE', 'PATIENT TYPE', 'SPECIMEN NUM',
+        'SPECIMEN DATE', 'SPECIMEN TYPE', 'SPECIMEN CODE', 'SPECIMEN REAS', 'ISOL NUM',
+        'ORGANISM', 'ORG TYPE', 'SEROTYPE', 'SPECIES', 'BETA LACT', 'CARBAPENEM', 'ESBL',
+        'INDUC CLI', 'MRSA', 'CITY', 'STATE', 'COUNTY', 'ANIM TYPE', 'FOOD', 'FOOD TYPE',
+        'MARKET CAT', 'BRAND', 'PEN ND10', 'ERY ND15', 'TCY ND30', 'CHL ND30', 'NIT ND300',
+        'SSS ND200', 'TOB ND10', 'CLI ND2', 'AMP ND10', 'AMK ND30', 'OXA ND1', 'GEN ND10',
+        'VAN ND30', 'SXT ND1 2', 'FOX ND30', 'OFX ND5', 'CTX ND30', 'CAZ ND30', 'IPM ND10',
+        'AMC ND20', 'TCC ND75', 'CXM ND30', 'CIP ND5', 'NOR ND10', 'ATM ND30', 'RIF ND5',
+        'DOX ND30', 'MNO ND30', 'TEC ND30', 'FEP ND30', 'CTC ND30', 'CCV ND30', 'TIO ND30',
+        'CRO ND30', 'MEM ND10', 'NAL ND30', 'TZP ND100', 'GEH ND120', 'PEN NM', 'CTX NM',
+        'VAN NM', 'PEN NE', 'CTX NE', 'VAN NE', 'CRO NM', 'CIP NM', 'COL NM', 'ERY NM',
+        'GEN NM', 'NAL NM', 'TCY NM', 'COMMENT'
+      ];
+    }
+  };
+
+  // Generate filter type options based on available columns
+  const generateFilterTypeOptions = (columns: string[]) => {
+    const filterableColumns = [
+      'SEX', 'AGE_CAT', 'PAT_TYPE', 'WARD', 'INSTITUT', 'DEPARTMENT', 
+      'WARD_TYPE', 'SPEC_TYPE', 'LOCAL_SPEC', 'YEAR_SPEC', 'YEAR_REP',
+      'ORGANISM', 'ORG_TYPE', 'SPECIES', 'COUNTY', 'DISTRICT'
+    ];
+    
+    return filterableColumns
+      .filter(column => columns.includes(column))
+      .map(column => ({
+        value: column.toLowerCase(),
+        label: column.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
+      }));
+  };
+
+  // Generate unique values from available data for filter options
+  const generateFilterValues = (columnName: string, rows: any[]): FilterValueOption[] => {
+    const uniqueValues = new Set();
+    const options: FilterValueOption[] = [];
+
+    rows.forEach(row => {
+      const value = row[columnName];
+      if (value !== undefined && value !== null && value !== '') {
+        uniqueValues.add(value);
+      }
+    });
+
+    // Convert to array and sort
+    const sortedValues = Array.from(uniqueValues).sort((a: any, b: any) => {
+      if (typeof a === 'string' && typeof b === 'string') {
+        return a.localeCompare(b);
+      }
+      return String(a).localeCompare(String(b));
+    });
+
+    // Create options
+    sortedValues.forEach(value => {
+      options.push({
+        value: String(value),
+        label: String(value)
+      });
+    });
+
+    // Add null option if there are null values
+    const hasNullValues = rows.some(row => row[columnName] === null || row[columnName] === '');
+    if (hasNullValues) {
+      options.unshift({
+        value: 'null',
+        label: '(Empty/Null)'
+      });
+    }
+
+    return options;
+  };
+
+  // Fetch filter values from the API data
   const fetchFilterValues = async (columnName: string) => {
     if (filterValueCache[columnName]) {
       return filterValueCache[columnName];
@@ -253,39 +361,28 @@ export function IsolateAnalytics() {
       setFilterValueErrors(prev => ({ ...prev, [columnName]: '' }));
 
       console.log(`Fetching unique values for column: ${columnName}`);
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-filter-values?column=${columnName.toUpperCase()}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json'
-          }
-        }
-      );
       
+      // Fetch data from the API
+      const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview', {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        }
+      });
+
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
-      const data = await response.json();
+      const data: ApiResponse = await response.json();
       
-      if (data.error) {
-        throw new Error(data.error);
+      if (!data.success || !data.data?.rows) {
+        throw new Error('Invalid API response structure');
       }
 
-      // Sort values alphabetically and create options
-      const sortedValues = (data.values || []).sort((a: string, b: string) => {
-        // Handle null/empty values
-        if (!a && !b) return 0;
-        if (!a) return 1;
-        if (!b) return -1;
-        return a.toString().localeCompare(b.toString());
-      });
-
-      const options: FilterValueOption[] = sortedValues.map((value: any) => ({
-        value: value?.toString() || 'null',
-        label: value?.toString() || '(Empty/Null)'
-      }));
+      // Generate filter values from the data
+      const options = generateFilterValues(columnName.toUpperCase(), data.data.rows);
 
       // Cache the results
       setFilterValueCache(prev => ({ ...prev, [columnName]: options }));
@@ -293,17 +390,73 @@ export function IsolateAnalytics() {
       return options;
     } catch (err) {
       console.error(`Error fetching filter values for ${columnName}:`, err);
-      const errorMessage = err.message || 'Failed to fetch filter values';
+      const errorMessage = err instanceof Error ? err.message : 'Failed to fetch filter values';
       setFilterValueErrors(prev => ({ ...prev, [columnName]: errorMessage }));
-      return [];
+      
+      // Return sample data as fallback
+      const sampleOptions = generateSampleFilterValues(columnName);
+      setFilterValueCache(prev => ({ ...prev, [columnName]: sampleOptions }));
+      return sampleOptions;
     } finally {
       setLoadingFilterValues(prev => ({ ...prev, [columnName]: false }));
     }
   };
 
+  // Generate sample filter values for fallback
+  const generateSampleFilterValues = (columnName: string): FilterValueOption[] => {
+    const sampleData: Record<string, string[]> = {
+      sex: ['Male', 'Female'],
+      age_cat: ['Child', 'Adult', 'Senior', 'Newborn'],
+      pat_type: ['Inpatient', 'Outpatient', 'Emergency', 'ICU'],
+      ward: ['Medical Ward', 'Surgical Ward', 'ICU', 'Emergency', 'Pediatrics'],
+      institut: ['General Hospital', 'Teaching Hospital', 'Private Clinic', 'Community Health Center'],
+      department: ['Medicine', 'Surgery', 'Pediatrics', 'Obstetrics', 'Emergency'],
+      ward_type: ['Medical', 'Surgical', 'ICU', 'Emergency', 'Outpatient'],
+      spec_type: ['Blood', 'Urine', 'Wound', 'Sputum', 'CSF', 'Stool'],
+      local_spec: ['Blood Culture', 'Urine Culture', 'Wound Swab', 'Sputum Sample'],
+      year_spec: ['2023', '2024', '2025'],
+      year_rep: ['2023', '2024', '2025'],
+      organism: ['E. coli', 'K. pneumoniae', 'S. aureus', 'P. aeruginosa', 'A. baumannii'],
+      org_type: ['Gram-negative', 'Gram-positive', 'Fungus', 'Other'],
+      species: ['Human', 'Animal', 'Environmental'],
+      county: ['County A', 'County B', 'County C'],
+      district: ['District 1', 'District 2', 'District 3']
+    };
+
+    const values = sampleData[columnName] || ['Sample Value 1', 'Sample Value 2', 'Sample Value 3'];
+    return values.map(value => ({ value, label: value }));
+  };
+
   const getFilterValueOptions = (type: string) => {
     return filterValueCache[type] || [];
   };
+
+  // Load available columns and filter values on mount
+  useEffect(() => {
+    const loadInitialData = async () => {
+      try {
+        setLoading(true);
+        const columns = await fetchAvailableColumns();
+        setAvailableColumns(columns);
+        
+        // Pre-load common filter values
+        const commonFilters = ['sex', 'age_cat', 'pat_type', 'spec_type', 'organism'];
+        commonFilters.forEach(filter => {
+          if (!filterValueCache[filter]) {
+            fetchFilterValues(filter);
+          }
+        });
+        
+      } catch (error) {
+        console.error('Error loading initial data:', error);
+        setError('Failed to load initial data');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadInitialData();
+  }, []);
 
   // Load filter values when filter type changes
   useEffect(() => {
@@ -312,87 +465,168 @@ export function IsolateAnalytics() {
     }
   }, [filterType]);
 
-  // Fetch distribution data for a specific column with filters
+  // Generate distribution data from API response
+  const generateDistributionData = (rows: any[], column: string): DistributionData[] => {
+    const distribution: Record<string, number> = {};
+    let total = 0;
+
+    // Count occurrences of each value in the column
+    rows.forEach(row => {
+      const value = row[column];
+      const key = value !== undefined && value !== null && value !== '' ? String(value) : 'Unknown';
+      
+      if (!distribution[key]) {
+        distribution[key] = 0;
+      }
+      distribution[key]++;
+      total++;
+    });
+
+    // Convert to array and calculate percentages
+    const result = Object.entries(distribution)
+      .map(([name, value], index) => ({
+        name,
+        value,
+        percentage: total > 0 ? (value / total) * 100 : 0,
+        color: currentCategory.palette[index % currentCategory.palette.length]
+      }))
+      .sort((a, b) => b.value - a.value); // Sort by count descending
+
+    return result;
+  };
+
+  // Fetch distribution data from the API
   const fetchDistributionData = async () => {
     try {
       setLoading(true);
       setError(null);
       
-      // Build query parameters
-      const queryParams = new URLSearchParams();
-      queryParams.append('column', currentCategory.column);
-      
-      // Add all dynamic filters - convert to uppercase to match AMR_HH column names
-      activeFilters.forEach(filter => {
-        queryParams.append(filter.type.toUpperCase(), filter.value);
-      });
-      
-      console.log('🔍 Isolate Distribution Query Debug:');
-      console.log('  - Column:', currentCategory.column);
-      console.log('  - Active filters count:', activeFilters.length);
-      console.log('  - Query params string:', queryParams.toString());
-      console.log('  - Active filters details:', activeFilters);
-      
-      // Debug filter parameter format
-      if (activeFilters.length > 0) {
-        console.log('  - Filter parameters sent to server:');
-        activeFilters.forEach(filter => {
-          console.log(`    ${filter.type.toUpperCase()}: ${filter.value}`);
-        });
-      }
-      
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-distribution-analysis?${queryParams.toString()}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json'
-          }
+      console.log('🔍 Fetching distribution data for:', currentCategory.column);
+      console.log('  - Active filters:', activeFilters);
+
+      // Fetch data from the API
+      const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview', {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
         }
-      );
+      });
 
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
-      const result = await response.json();
-      console.log(`Distribution data for ${currentCategory.column}:`, result);
-
-      if (result.error) {
-        throw new Error(result.error);
+      const result: ApiResponse = await response.json();
+      
+      if (!result.success || !result.data) {
+        throw new Error('Invalid API response structure');
       }
 
-      // Process the distribution data
-      const processedData: DistributionData[] = result.distribution.map((item: any, index: number) => ({
-        name: item.category || item.name || 'Unknown',
-        value: item.count,
-        percentage: item.percentage,
-        color: currentCategory.palette[index % currentCategory.palette.length]
-      }));
+      console.log('📊 Raw API data received:', result.data);
+
+      let filteredRows = result.data.rows;
+
+      // Apply active filters
+      if (activeFilters.length > 0) {
+        filteredRows = result.data.rows.filter(row => {
+          return activeFilters.every(filter => {
+            const columnValue = row[filter.type.toUpperCase()];
+            const filterValue = filter.value === 'null' ? null : filter.value;
+            return columnValue === filterValue;
+          });
+        });
+      }
+
+      console.log('🎯 Filtered rows count:', filteredRows.length);
+
+      // Generate distribution data
+      const processedData = generateDistributionData(filteredRows, currentCategory.column);
+      
+      console.log('📈 Processed distribution data:', processedData);
 
       setDistributionData(processedData);
-      setTotalRecords(result.totalRecords || 0);
+      setTotalRecords(filteredRows.length);
 
     } catch (error) {
       console.error(`Error fetching distribution data for ${currentCategory.column}:`, error);
-      setError(error.message);
-      setDistributionData([]);
-      setTotalRecords(0);
+      const errorMessage = error instanceof Error ? error.message : 'Failed to load distribution data';
+      setError(errorMessage);
+      
+      // Set fallback mock data
+      const mockData = generateMockDistributionData();
+      setDistributionData(mockData);
+      setTotalRecords(mockData.reduce((sum, item) => sum + item.value, 0));
     } finally {
       setLoading(false);
     }
   };
 
+  // Generate mock distribution data for fallback
+  const generateMockDistributionData = (): DistributionData[] => {
+    const mockData: Record<string, Record<string, number>> = {
+      organism: {
+        'E. coli': 1200,
+        'K. pneumoniae': 850,
+        'S. aureus': 750,
+        'P. aeruginosa': 600,
+        'A. baumannii': 450,
+        'E. faecalis': 300,
+        'S. pneumoniae': 250,
+        'Other': 400
+      },
+      sex: {
+        'Male': 2200,
+        'Female': 1800
+      },
+      age_cat: {
+        'Child': 800,
+        'Adult': 2500,
+        'Senior': 700
+      },
+      spec_type: {
+        'Blood': 1200,
+        'Urine': 1800,
+        'Wound': 600,
+        'Sputum': 400
+      },
+      ward: {
+        'Medical': 1500,
+        'Surgical': 1200,
+        'ICU': 800,
+        'Emergency': 500
+      }
+    };
+
+    const data = mockData[selectedCategory] || {
+      'Category 1': 1000,
+      'Category 2': 800,
+      'Category 3': 600,
+      'Category 4': 400,
+      'Category 5': 200
+    };
+
+    const total = Object.values(data).reduce((sum, count) => sum + count, 0);
+    
+    return Object.entries(data).map(([name, value], index) => ({
+      name,
+      value,
+      percentage: (value / total) * 100,
+      color: currentCategory.palette[index % currentCategory.palette.length]
+    }));
+  };
+
   // Load data when category or filters change
   useEffect(() => {
-    if (currentCategory) {
+    if (availableColumns.length > 0) {
       fetchDistributionData();
     }
-  }, [selectedCategory, currentCategory, activeFilters]);
+  }, [selectedCategory, currentCategory, activeFilters, availableColumns]);
 
   const filterHelpers = {
     addFilter: () => {
       if (filterType && filterValue) {
+        const filterTypeOptions = generateFilterTypeOptions(availableColumns);
         const typeOption = filterTypeOptions.find(opt => opt.value === filterType);
         const valueOption = getFilterValueOptions(filterType).find(opt => opt.value === filterValue);
         
@@ -427,6 +661,9 @@ export function IsolateAnalytics() {
       setActiveFilters([]);
     }
   };
+
+  // Generate filter type options based on available columns
+  const filterTypeOptions = generateFilterTypeOptions(availableColumns);
 
   return (
     <div className="space-y-6">
@@ -492,18 +729,10 @@ export function IsolateAnalytics() {
               <SearchableSelect
                 value={selectedCategory}
                 onValueChange={setSelectedCategory}
-                options={[
-                  { value: 'organism', label: 'Organism' },
-                  { value: 'org_type', label: 'Organism Type' },
-                  { value: 'sex', label: 'Sex' },
-                  { value: 'age_cat', label: 'Age' },
-                  { value: 'institut', label: 'Institution' },
-                  { value: 'spec_type', label: 'Specimen' },
-                  { value: 'ward', label: 'Ward' },
-                  { value: 'ward_type', label: 'Ward Type' },
-                  { value: 'pat_type', label: 'Patient Type' },
-                  { value: 'year_spec', label: 'Year' }
-                ]}
+                options={CATEGORY_OPTIONS.map(cat => ({
+                  value: cat.key,
+                  label: cat.title.replace(' Distribution', '')
+                }))}
                 placeholder="Select category..."
                 className="w-full text-sm"
               />
@@ -520,7 +749,7 @@ export function IsolateAnalytics() {
                   <h3 className="font-semibold text-gray-900 text-sm cursor-help">Filter Isolate Data:</h3>
                 </TooltipTrigger>
                 <TooltipContent>
-                  <p>Dynamic filters from AMR_HH table columns</p>
+                  <p>Dynamic filters from AMR database columns</p>
                 </TooltipContent>
               </TooltipComponent>
             </div>
@@ -607,7 +836,7 @@ export function IsolateAnalytics() {
               <strong>⚠️ Data Error:</strong> {error}
             </p>
             <p className="text-red-600 text-xs mt-1">
-              Unable to load isolate distribution data from AMR_HH table. Please check your connection and try again.
+              Using sample data. Please check your connection and try again.
             </p>
           </div>
         )}

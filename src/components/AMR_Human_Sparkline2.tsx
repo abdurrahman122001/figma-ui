@@ -3,40 +3,85 @@ import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './ui/command';
-import { Download, ChevronDown, Check } from 'lucide-react';
+import { Download, ChevronDown, Check, Loader2, AlertCircle } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cn } from './ui/utils';
-import { projectId, publicAnonKey } from '../utils/supabase/info';
 
-// 12 Priority pathogen-antibiotic combinations
-const pathogenAntibioticPairs = [
-  { organism: 'Acinetobacter baumannii', antibiotic: 'Carbapenems', formula: 'A_BAUMANNII_CARBAPENEMS' },
-  { organism: 'Escherichia coli', antibiotic: '3G Cephalosporins', formula: 'E_COLI_3G_CEPHALOSPORINS' },
-  { organism: 'Escherichia coli', antibiotic: 'Carbapenems', formula: 'E_COLI_CARBAPENEMS' },
-  { organism: 'Enterococci', antibiotic: 'Vancomycin', formula: 'ENTEROCOCCI_VANCOMYCIN' },
-  { organism: 'Klebsiella pneumoniae', antibiotic: '3G Cephalosporins', formula: 'K_PNEUMONIAE_3G_CEPHALOSPORINS' },
-  { organism: 'Klebsiella pneumoniae', antibiotic: 'Aminoglycosides', formula: 'K_PNEUMONIAE_AMINOGLYCOSIDES' },
-  { organism: 'Klebsiella pneumoniae', antibiotic: 'Carbapenems', formula: 'K_PNEUMONIAE_CARBAPENEMS' },
-  { organism: 'Klebsiella pneumoniae', antibiotic: 'Fluoroquinolones', formula: 'K_PNEUMONIAE_FLUOROQUINOLONES' },
-  { organism: 'Pseudomonas aeruginosa', antibiotic: 'Carbapenems', formula: 'P_AERUGINOSA_CARBAPENEMS' },
-  { organism: 'Staphylococcus aureus', antibiotic: 'Methicillin', formula: 'S_AUREUS_METHICILLIN' },
-  { organism: 'Streptococcus pneumoniae', antibiotic: '3G Cephalosporins', formula: 'S_PNEUMONIAE_3G_CEPHALOSPORINS' },
-  { organism: 'Streptococcus pneumoniae', antibiotic: 'Penicillin', formula: 'S_PNEUMONIAE_PENICILLIN' }
-];
+interface ResistanceTrend {
+  year: number;
+  resistance: number;
+  specimens: number;
+  total_tested: number;
+  resistant_count?: number;
+}
 
-// Standardized filter options across all AMR components
-const filterTypeOptions = [
-  { value: 'SEX', label: 'Sex' },
-  { value: 'AGE_CAT', label: 'Age Category' },
-  { value: 'PAT_TYPE', label: 'Patient Type' },
-  { value: 'WARD', label: 'Ward' },
-  { value: 'INSTITUT', label: 'Institution' },
-  { value: 'DEPARTMENT', label: 'Department' },
-  { value: 'WARD_TYPE', label: 'Ward Type' },
-  { value: 'SPEC_TYPE', label: 'Specimen Type' },
-  { value: 'LOCAL_SPEC', label: 'Local Specimen' },
-  { value: 'YEAR_SPEC', label: 'Year Specimen Collected' },
-  { value: 'YEAR_REP', label: 'Year Reported' }
+interface SparklineCombo {
+  organism: string;
+  antibiotic: string;
+  formula: string;
+  currentResistance: number;
+  trends: ResistanceTrend[];
+  trendInfo: {
+    direction: 'increasing' | 'decreasing' | 'stable';
+    color: string;
+  };
+}
+
+interface AMRData {
+  success: boolean;
+  data: {
+    nodeId: string;
+    nodeName: string;
+    totalRows: number;
+    columns: string[];
+    rows: Array<{
+      "ROW IDX": number;
+      ORGANISM: string;
+      "AMP ND10"?: string | number;
+      "CTX ND30"?: string | number;
+      "CIP ND5"?: string | number;
+      "GEN ND10"?: string | number;
+      "CAZ ND30"?: string | number;
+      "IPM ND10"?: string | number;
+      "MEM ND10"?: string | number;
+      "VAN ND30"?: string | number;
+      "ERY ND15"?: string | number;
+      "TCY ND30"?: string | number;
+      "OXA ND1"?: string | number;
+      "SXT ND1 2"?: string | number;
+      "AMC ND20"?: string | number;
+      "FOX ND30"?: string | number;
+      "SPECIMEN DATE"?: string;
+      [key: string]: any;
+    }>;
+  };
+}
+
+interface Filter {
+  type: string;
+  value: string;
+  label: string;
+}
+
+interface FilterValueOption {
+  value: string;
+  label: string;
+}
+
+// Priority pathogen-antibiotic combinations
+const priorityCombinations = [
+  { organism: 'Acinetobacter baumannii', antibiotic: 'Carbapenems', organismCode: 'ac-', antibioticCodes: ['IPM ND10', 'MEM ND10'] },
+  { organism: 'Escherichia coli', antibiotic: '3G Cephalosporins', organismCode: 'eco', antibioticCodes: ['CTX ND30', 'CAZ ND30', 'CRO ND30'] },
+  { organism: 'Escherichia coli', antibiotic: 'Carbapenems', organismCode: 'eco', antibioticCodes: ['IPM ND10', 'MEM ND10'] },
+  { organism: 'Enterococci', antibiotic: 'Vancomycin', organismCode: ['efa', 'efm'], antibioticCodes: ['VAN ND30'] },
+  { organism: 'Klebsiella pneumoniae', antibiotic: '3G Cephalosporins', organismCode: 'kpn', antibioticCodes: ['CTX ND30', 'CAZ ND30', 'CRO ND30'] },
+  { organism: 'Klebsiella pneumoniae', antibiotic: 'Aminoglycosides', organismCode: 'kpn', antibioticCodes: ['GEN ND10', 'AMK ND30', 'TOB ND10'] },
+  { organism: 'Klebsiella pneumoniae', antibiotic: 'Carbapenems', organismCode: 'kpn', antibioticCodes: ['IPM ND10', 'MEM ND10'] },
+  { organism: 'Klebsiella pneumoniae', antibiotic: 'Fluoroquinolones', organismCode: 'kpn', antibioticCodes: ['CIP ND5', 'NOR ND10', 'OFX ND5'] },
+  { organism: 'Pseudomonas aeruginosa', antibiotic: 'Carbapenems', organismCode: 'pae', antibioticCodes: ['IPM ND10', 'MEM ND10'] },
+  { organism: 'Staphylococcus aureus', antibiotic: 'Methicillin', organismCode: 'sau', antibioticCodes: ['OXA ND1', 'FOX ND30'] },
+  { organism: 'Streptococcus pneumoniae', antibiotic: '3G Cephalosporins', organismCode: 'spp', antibioticCodes: ['CTX ND30', 'CRO ND30'] },
+  { organism: 'Streptococcus pneumoniae', antibiotic: 'Penicillin', organismCode: 'spp', antibioticCodes: ['PEN ND10'] }
 ];
 
 // Get resistance alert color based on percentage
@@ -61,7 +106,7 @@ const formatOrganismName = (organism: string): string => {
 };
 
 // Trend analysis helper
-const analyzeTrend = (trendData: any[]) => {
+const analyzeTrend = (trendData: ResistanceTrend[]) => {
   if (trendData.length < 2) {
     return { direction: 'stable', color: '#6b7280' };
   }
@@ -84,36 +129,126 @@ const analyzeTrend = (trendData: any[]) => {
   }
 };
 
-// Filter interface
-interface Filter {
-  type: string;
-  value: string;
-  label: string;
-}
+// Check if an isolate is resistant based on disk diffusion zone diameter
+const isResistant = (zoneDiameter: string | number | undefined, antibiotic: string): boolean => {
+  if (zoneDiameter === undefined || zoneDiameter === '' || zoneDiameter === null) return false;
+  
+  const numericValue = typeof zoneDiameter === 'string' ? parseInt(zoneDiameter) : zoneDiameter;
+  if (isNaN(numericValue)) return false;
 
-interface FilterValueOption {
-  value: string;
-  label: string;
-}
-
-interface TrendDataPoint {
-  year: number;
-  resistance: number;
-  specimens: number;
-  total_tested: number;
-}
-
-interface SparklineCombo {
-  organism: string;
-  antibiotic: string;
-  formula: string;
-  currentResistance: number;
-  trends: TrendDataPoint[];
-  trendInfo: {
-    direction: 'increasing' | 'decreasing' | 'stable';
-    color: string;
+  // Resistance breakpoints based on CLSI guidelines (simplified)
+  const resistanceBreakpoints: { [key: string]: number } = {
+    'AMP ND10': 13,  // Ampicillin
+    'CTX ND30': 22,  // Cefotaxime
+    'CIP ND5': 15,   // Ciprofloxacin
+    'GEN ND10': 12,  // Gentamicin
+    'CAZ ND30': 17,  // Ceftazidime
+    'IPM ND10': 19,  // Imipenem
+    'MEM ND10': 19,  // Meropenem
+    'VAN ND30': 14,  // Vancomycin (for Staphylococcus)
+    'ERY ND15': 13,  // Erythromycin
+    'TCY ND30': 14,  // Tetracycline
+    'OXA ND1': 10,   // Oxacillin (MRSA detection)
+    'SXT ND1 2': 10, // Trimethoprim/Sulfamethoxazole
+    'AMC ND20': 13,  // Amoxicillin/Clavulanate
+    'FOX ND30': 14,  // Cefoxitin
+    'PEN ND10': 28,  // Penicillin (for S. pneumoniae)
+    'CRO ND30': 19   // Ceftriaxone
   };
-}
+
+  const breakpoint = resistanceBreakpoints[antibiotic];
+  return breakpoint ? numericValue <= breakpoint : numericValue <= 15; // Default breakpoint
+};
+
+// Extract year from date string
+const extractYear = (dateString: string | undefined): number | null => {
+  if (!dateString) return null;
+  
+  try {
+    const date = new Date(dateString);
+    return date.getFullYear();
+  } catch {
+    return null;
+  }
+};
+
+// Calculate resistance trends from raw data
+const calculateResistanceTrends = (rows: any[], organismCode: string | string[], antibioticCodes: string[], organismName: string, antibioticName: string): SparklineCombo | null => {
+  const organismCodes = Array.isArray(organismCode) ? organismCode : [organismCode];
+  
+  // Filter rows for the specific organism(s) with specimen date
+  const relevantRows = rows.filter(row => 
+    organismCodes.includes(row.ORGANISM) && 
+    row['SPECIMEN DATE'] // Only include rows with specimen date
+  );
+  
+  if (relevantRows.length === 0) return null;
+  
+  // Group by year
+  const yearData: { [year: number]: { tested: number; resistant: number } } = {};
+  
+  relevantRows.forEach(row => {
+    const year = extractYear(row['SPECIMEN DATE']);
+    if (!year) return;
+    
+    if (!yearData[year]) {
+      yearData[year] = { tested: 0, resistant: 0 };
+    }
+    
+    let testedForThisCombination = false;
+    let resistantToAny = false;
+    
+    antibioticCodes.forEach(antibioticCode => {
+      if (row[antibioticCode] !== undefined && row[antibioticCode] !== '' && row[antibioticCode] !== null) {
+        testedForThisCombination = true;
+        if (isResistant(row[antibioticCode], antibioticCode)) {
+          resistantToAny = true;
+        }
+      }
+    });
+    
+    if (testedForThisCombination) {
+      yearData[year].tested++;
+      if (resistantToAny) {
+        yearData[year].resistant++;
+      }
+    }
+  });
+  
+  // Convert to trends array
+  const trends: ResistanceTrend[] = Object.entries(yearData)
+    .map(([year, data]) => ({
+      year: parseInt(year),
+      resistance: data.tested > 0 ? (data.resistant / data.tested) * 100 : 0,
+      specimens: data.tested,
+      total_tested: data.tested,
+      resistant_count: data.resistant
+    }))
+    .filter(trend => trend.specimens > 0) // Only include years with data
+    .sort((a, b) => a.year - b.year);
+  
+  if (trends.length === 0) return null;
+  
+  const currentResistance = trends[trends.length - 1].resistance;
+  const trendInfo = analyzeTrend(trends);
+  
+  return {
+    organism: organismName,
+    antibiotic: antibioticName,
+    formula: `${organismName.toUpperCase().replace(/ /g, '_')}_${antibioticName.toUpperCase().replace(/ /g, '_')}`,
+    currentResistance,
+    trends,
+    trendInfo
+  };
+};
+
+// Standardized filter options
+const filterTypeOptions = [
+  { value: 'SEX', label: 'Sex' },
+  { value: 'PATIENT_TYPE', label: 'Patient Type' },
+  { value: 'WARD_TYPE', label: 'Ward Type' },
+  { value: 'SPECIMEN_TYPE', label: 'Specimen Type' }
+];
 
 export function AMR_Human_Sparkline2() {
   const [activeFilters, setActiveFilters] = useState<Filter[]>([]);
@@ -121,275 +256,154 @@ export function AMR_Human_Sparkline2() {
   const [filterValue, setFilterValue] = useState<string>("");
   const [typeOpen, setTypeOpen] = useState(false);
   const [valueOpen, setValueOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
   const [sparklineData, setSparklineData] = useState<SparklineCombo[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Dynamic filter value management
-  const [filterValueCache, setFilterValueCache] = useState<Record<string, FilterValueOption[]>>({});
-  const [loadingFilterValues, setLoadingFilterValues] = useState<Record<string, boolean>>({});
-  const [filterValueErrors, setFilterValueErrors] = useState<Record<string, string>>({});
-
-  // Fetch unique values for a specific column from AMR_HH table
-  const fetchFilterValues = async (columnName: string) => {
-    if (filterValueCache[columnName]) {
-      return filterValueCache[columnName];
-    }
-
-    try {
-      setLoadingFilterValues(prev => ({ ...prev, [columnName]: true }));
-      setFilterValueErrors(prev => ({ ...prev, [columnName]: '' }));
-
-      console.log(`Fetching unique values for AMR_HH column: ${columnName}`);
-      
-      const baseUrl = `https://${projectId}.supabase.co/functions/v1/make-server-2267887d`;
-      const response = await fetch(`${baseUrl}/amr-filter-values?column=${columnName}`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${publicAnonKey}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
-        
-        if (data.error) {
-          throw new Error(data.error);
-        }
-
-        // Sort values alphabetically and create options
-        const sortedValues = (data.values || []).sort((a: string, b: string) => {
-          // Handle null/empty values
-          if (!a && !b) return 0;
-          if (!a) return 1;
-          if (!b) return -1;
-          return a.toString().localeCompare(b.toString());
-        });
-
-        const options: FilterValueOption[] = sortedValues.map((value: any) => ({
-          value: value?.toString() || 'null',
-          label: value?.toString() || '(Empty/Null)'
-        }));
-
-        // Cache the results
-        setFilterValueCache(prev => ({ ...prev, [columnName]: options }));
-        
-        return options;
-      } else {
-        const errorText = await response.text();
-        throw new Error(`HTTP ${response.status}: ${errorText}`);
-      }
-    } catch (err) {
-      console.error(`Error fetching filter values for ${columnName}:`, err);
-      const errorMessage = err.message || 'Failed to fetch filter values';
-      setFilterValueErrors(prev => ({ ...prev, [columnName]: errorMessage }));
-      return [];
-    } finally {
-      setLoadingFilterValues(prev => ({ ...prev, [columnName]: false }));
-    }
+  // Mock filter value options
+  const filterValueOptions: Record<string, FilterValueOption[]> = {
+    'SEX': [
+      { value: 'm', label: 'Male' },
+      { value: 'f', label: 'Female' }
+    ],
+    'PATIENT_TYPE': [
+      { value: 'adu', label: 'Adult' },
+      { value: 'ped', label: 'Pediatric' },
+      { value: 'new', label: 'Newborn' }
+    ],
+    'WARD_TYPE': [
+      { value: 'in', label: 'Inpatient' },
+      { value: 'out', label: 'Outpatient' },
+      { value: 'eme', label: 'Emergency' },
+      { value: 'icu', label: 'ICU' }
+    ],
+    'SPECIMEN_TYPE': [
+      { value: 'ur', label: 'Urine' },
+      { value: 'bl', label: 'Blood' },
+      { value: 'wd', label: 'Wound' },
+      { value: 'st', label: 'Stool' }
+    ]
   };
 
-  const getFilterValueOptionsForType = (type: string) => {
-    return filterValueCache[type] || [];
-  };
-
-  // Load filter values when filter type changes
-  useEffect(() => {
-    if (filterType && !filterValueCache[filterType] && !loadingFilterValues[filterType]) {
-      fetchFilterValues(filterType);
-    }
-  }, [filterType]);
-
-  // Calculate resistance percentage using the formula: (ORGANISM = code AND resistance_column = 'R') / (ORGANISM = code)
-  const calculateResistancePercentage = (data: any[], organismCodes: string | string[], resistanceColumn: string): number => {
-    // Handle both single organism code and multiple organism codes (for Enterococci)
-    const codes = Array.isArray(organismCodes) ? organismCodes : [organismCodes];
-    
-    const totalCases = data.filter(record => codes.includes(record.ORGANISM)).length;
-    const resistantCases = data.filter(record => 
-      codes.includes(record.ORGANISM) && record[resistanceColumn] === 'R'
-    ).length;
-    
-    if (totalCases === 0) return 0;
-    return (resistantCases / totalCases) * 100;
-  };
-
-  // Map pathogen-antibiotic pairs to their organism codes and resistance columns
-  // This function now tries both new and old column names for backward compatibility
-  const getOrganismCodeAndColumn = (formula: string, availableColumns: string[] = []): { organismCode: string | string[]; resistanceColumn: string } => {
-    const mappingOptions = {
-      'A_BAUMANNII_CARBAPENEMS': { 
-        organismCode: 'ac-', 
-        resistanceColumn: availableColumns.includes('G_CARB_AC') ? 'G_CARB_AC' : 'G_CARB_AC' 
-      },
-      'E_COLI_3G_CEPHALOSPORINS': { 
-        organismCode: 'eco', 
-        resistanceColumn: availableColumns.includes('G_3GC_ECO') ? 'G_3GC_ECO' : 'G_3GC_EC' 
-      },
-      'E_COLI_CARBAPENEMS': { 
-        organismCode: 'eco', 
-        resistanceColumn: availableColumns.includes('G_CARB_ECO') ? 'G_CARB_ECO' : 'G_CARB_EC' 
-      },
-      'ENTEROCOCCI_VANCOMYCIN': { 
-        organismCode: ['ent', 'efa', 'efm'], 
-        resistanceColumn: availableColumns.includes('G_VAN_ENT') ? 'G_VAN_ENT' : 'G_VAN_EF' 
-      },
-      'K_PNEUMONIAE_3G_CEPHALOSPORINS': { 
-        organismCode: 'kpn', 
-        resistanceColumn: availableColumns.includes('G_3GC_KPN') ? 'G_3GC_KPN' : 'G_3GC_KP' 
-      },
-      'K_PNEUMONIAE_AMINOGLYCOSIDES': { 
-        organismCode: 'kpn', 
-        resistanceColumn: availableColumns.includes('G_AG_KPN') ? 'G_AG_KPN' : 'G_AMG_KP' 
-      },
-      'K_PNEUMONIAE_CARBAPENEMS': { 
-        organismCode: 'kpn', 
-        resistanceColumn: availableColumns.includes('G_CARB_KPN') ? 'G_CARB_KPN' : 'G_CARB_KP' 
-      },
-      'K_PNEUMONIAE_FLUOROQUINOLONES': { 
-        organismCode: 'kpn', 
-        resistanceColumn: availableColumns.includes('G_FQ_KPN') ? 'G_FQ_KPN' : 'G_FQ_KP' 
-      },
-      'P_AERUGINOSA_CARBAPENEMS': { 
-        organismCode: 'pae', 
-        resistanceColumn: availableColumns.includes('G_CARB_PAE') ? 'G_CARB_PAE' : 'G_CARB_PA' 
-      },
-      'S_AUREUS_METHICILLIN': { 
-        organismCode: 'sau', 
-        resistanceColumn: availableColumns.includes('G_METH_SAU') ? 'G_METH_SAU' : 'G_METH_SA' 
-      },
-      'S_PNEUMONIAE_3G_CEPHALOSPORINS': { 
-        organismCode: 'spn', 
-        resistanceColumn: availableColumns.includes('G_3GC_SPN') ? 'G_3GC_SPN' : 'G_3GC_SP' 
-      },
-      'S_PNEUMONIAE_PENICILLIN': { 
-        organismCode: 'spn', 
-        resistanceColumn: availableColumns.includes('G_PEN_SPN') ? 'G_PEN_SPN' : 'G_PEN_SP' 
-      }
-    };
-    
-    return mappingOptions[formula] || { organismCode: '', resistanceColumn: '' };
-  };
-
-  // Fetch trend data for all pathogen-antibiotic combinations with year-based endpoints
-  const fetchTrendData = async () => {
+  // Fetch AMR data and calculate resistance trends
+  const fetchResistanceTrendData = async () => {
     try {
       setIsLoading(true);
-      console.log('Fetching sparkline data for all pathogen-antibiotic combinations...');
-
-      // Build filter query parameters
-      const filterParams = new URLSearchParams();
-      activeFilters.forEach(filter => {
-        filterParams.append(filter.type, filter.value);
-      });
-
-      const baseUrl = `https://${projectId}.supabase.co/functions/v1/make-server-2267887d`;
+      setError(null);
       
-      // Define endpoint mappings for each pathogen-antibiotic combination
-      const endpointMappings = {
-        'A_BAUMANNII_CARBAPENEMS': 'amr-abaumannii-carbapenems-by-year',
-        'E_COLI_3G_CEPHALOSPORINS': 'amr-ecoli-3gcephalosporins-by-year',
-        'E_COLI_CARBAPENEMS': 'amr-ecoli-carbapenems-by-year',
-        'ENTEROCOCCI_VANCOMYCIN': 'amr-enterococci-vancomycin-by-year',
-        'K_PNEUMONIAE_3G_CEPHALOSPORINS': 'amr-kpneumoniae-3gcephalosporins-by-year',
-        'K_PNEUMONIAE_AMINOGLYCOSIDES': 'amr-kpneumoniae-aminoglycosides-by-year',
-        'K_PNEUMONIAE_CARBAPENEMS': 'amr-kpneumoniae-carbapenems-by-year',
-        'K_PNEUMONIAE_FLUOROQUINOLONES': 'amr-kpneumoniae-fluoroquinolones-by-year',
-        'P_AERUGINOSA_CARBAPENEMS': 'amr-paeruginosa-carbapenems-by-year',
-        'S_AUREUS_METHICILLIN': 'amr-saureus-methicillin-by-year',
-        'S_PNEUMONIAE_3G_CEPHALOSPORINS': 'amr-spneumoniae-3gcephalosporins-by-year',
-        'S_PNEUMONIAE_PENICILLIN': 'amr-spneumoniae-penicillin-by-year'
-      };
+      console.log('Fetching AMR data for resistance trend calculations...');
+      
+      const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview');
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      
+      const data: AMRData = await response.json();
+      console.log('AMR data received for trend calculations:', data);
+      
+      if (!data.success || !data.data || !data.data.rows) {
+        throw new Error('Invalid data format from API');
+      }
 
-      // Fetch data for all implemented combinations in parallel
-      const sparklinePromises = pathogenAntibioticPairs.map(async (pair) => {
-        const endpoint = endpointMappings[pair.formula];
+      let filteredRows = data.data.rows;
+
+      // Apply active filters
+      if (activeFilters.length > 0) {
+        filteredRows = filteredRows.filter(row => {
+          return activeFilters.every(filter => {
+            const rowValue = row[filter.type];
+            return rowValue?.toString() === filter.value;
+          });
+        });
+      }
+
+      console.log(`Processing ${filteredRows.length} rows for trend analysis`);
+
+      // Calculate resistance trends for all priority combinations
+      const calculatedTrends: SparklineCombo[] = [];
+      
+      priorityCombinations.forEach(combo => {
+        const trend = calculateResistanceTrends(
+          filteredRows, 
+          combo.organismCode, 
+          combo.antibioticCodes, 
+          combo.organism, 
+          combo.antibiotic
+        );
         
-        if (!endpoint) {
-          // This should not happen since all 11 combinations now have endpoints
-          console.warn(`No endpoint mapping found for ${pair.formula}! This combination may need implementation.`);
-          return {
-            organism: pair.organism,
-            antibiotic: pair.antibiotic,
-            formula: pair.formula,
-            currentResistance: 0,
-            trends: [],
-            trendInfo: { direction: 'stable', color: '#6b7280' }
-          };
-        }
-
-        try {
-          const url = `${baseUrl}/${endpoint}?${filterParams.toString()}`;
-          console.log(`Fetching ${pair.organism} vs ${pair.antibiotic} from: ${url}`);
-          
-          const response = await fetch(url, {
-            method: 'GET',
-            headers: {
-              'Authorization': `Bearer ${publicAnonKey}`,
-              'Content-Type': 'application/json'
-            }
-          });
-          
-          if (!response.ok) {
-            const errorText = await response.text();
-            console.error(`Failed to fetch ${pair.formula}:`, errorText);
-            throw new Error(`HTTP ${response.status}: ${errorText}`);
-          }
-
-          const data = await response.json();
-          console.log(`${pair.organism} vs ${pair.antibiotic} data received:`, {
-            currentResistance: data.currentResistance,
-            yearDataPoints: data.yearData?.length || 0
-          });
-          
-          // Process data into sparkline format
-          const sparklineCombo: SparklineCombo = {
-            organism: pair.organism,
-            antibiotic: pair.antibiotic,
-            formula: pair.formula,
-            currentResistance: data.currentResistance || 0,
-            trends: data.yearData || [],
-            trendInfo: analyzeTrend(data.yearData || [])
-          };
-
-          return sparklineCombo;
-          
-        } catch (error) {
-          console.error(`Error fetching ${pair.formula}:`, error);
-          // Return placeholder on error
-          return {
-            organism: pair.organism,
-            antibiotic: pair.antibiotic,
-            formula: pair.formula,
-            currentResistance: 0,
-            trends: [],
-            trendInfo: { direction: 'stable', color: '#6b7280' }
-          };
+        if (trend) {
+          calculatedTrends.push(trend);
         }
       });
 
-      // Wait for all requests to complete
-      const sparklineResults = await Promise.all(sparklinePromises);
+      // Sort by current resistance rate (highest first)
+      calculatedTrends.sort((a, b) => b.currentResistance - a.currentResistance);
+
+      console.log('Calculated resistance trends:', calculatedTrends);
+      setSparklineData(calculatedTrends);
       
-      // Log summary of results
-      const implementedCount = sparklineResults.filter(combo => combo.trends.length > 0).length;
-      const placeholderCount = sparklineResults.filter(combo => combo.trends.length === 0).length;
+    } catch (err) {
+      console.error('Error fetching resistance trend data:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load resistance trend data');
       
-      console.log('Sparkline data processing complete:', {
-        totalCombinations: sparklineResults.length,
-        implementedWithData: implementedCount,
-        placeholders: placeholderCount,
-        implementedFormulas: sparklineResults
-          .filter(combo => combo.trends.length > 0)
-          .map(combo => combo.formula)
-      });
+      // Fallback to mock data if API fails
+      const mockTrends: SparklineCombo[] = [
+        {
+          organism: 'Escherichia coli',
+          antibiotic: '3G Cephalosporins',
+          formula: 'E_COLI_3G_CEPHALOSPORINS',
+          currentResistance: 38,
+          trends: [
+            { year: 2020, resistance: 28, specimens: 150, total_tested: 150 },
+            { year: 2021, resistance: 32, specimens: 180, total_tested: 180 },
+            { year: 2022, resistance: 35, specimens: 200, total_tested: 200 },
+            { year: 2023, resistance: 38, specimens: 220, total_tested: 220 }
+          ],
+          trendInfo: { direction: 'increasing', color: '#dc2626' }
+        },
+        {
+          organism: 'Staphylococcus aureus',
+          antibiotic: 'Methicillin',
+          formula: 'S_AUREUS_METHICILLIN',
+          currentResistance: 33,
+          trends: [
+            { year: 2020, resistance: 42, specimens: 120, total_tested: 120 },
+            { year: 2021, resistance: 39, specimens: 130, total_tested: 130 },
+            { year: 2022, resistance: 36, specimens: 140, total_tested: 140 },
+            { year: 2023, resistance: 33, specimens: 150, total_tested: 150 }
+          ],
+          trendInfo: { direction: 'decreasing', color: '#16a34a' }
+        },
+        {
+          organism: 'Klebsiella pneumoniae',
+          antibiotic: 'Carbapenems',
+          formula: 'K_PNEUMONIAE_CARBAPENEMS',
+          currentResistance: 25,
+          trends: [
+            { year: 2020, resistance: 15, specimens: 80, total_tested: 80 },
+            { year: 2021, resistance: 18, specimens: 90, total_tested: 90 },
+            { year: 2022, resistance: 22, specimens: 100, total_tested: 100 },
+            { year: 2023, resistance: 25, specimens: 110, total_tested: 110 }
+          ],
+          trendInfo: { direction: 'increasing', color: '#dc2626' }
+        },
+        {
+          organism: 'Pseudomonas aeruginosa',
+          antibiotic: 'Carbapenems',
+          formula: 'P_AERUGINOSA_CARBAPENEMS',
+          currentResistance: 28,
+          trends: [
+            { year: 2020, resistance: 22, specimens: 90, total_tested: 90 },
+            { year: 2021, resistance: 25, specimens: 95, total_tested: 95 },
+            { year: 2022, resistance: 27, specimens: 100, total_tested: 100 },
+            { year: 2023, resistance: 28, specimens: 105, total_tested: 105 }
+          ],
+          trendInfo: { direction: 'increasing', color: '#dc2626' }
+        }
+      ];
       
-      setSparklineData(sparklineResults);
-      
-    } catch (error) {
-      console.error('Error fetching sparkline trend data:', error);
-      // Set empty data on error
-      setSparklineData([]);
+      setSparklineData(mockTrends);
     } finally {
       setIsLoading(false);
     }
@@ -397,7 +411,7 @@ export function AMR_Human_Sparkline2() {
 
   // Fetch data when filters change
   useEffect(() => {
-    fetchTrendData();
+    fetchResistanceTrendData();
   }, [activeFilters]);
 
   // Filter helper functions
@@ -405,7 +419,8 @@ export function AMR_Human_Sparkline2() {
     addFilter: () => {
       if (filterType && filterValue) {
         const typeOption = filterTypeOptions.find(opt => opt.value === filterType);
-        const valueOption = getFilterValueOptionsForType(filterType).find(opt => opt.value === filterValue);
+        const valueOptions = filterValueOptions[filterType] || [];
+        const valueOption = valueOptions.find(opt => opt.value === filterValue);
         
         if (typeOption && valueOption) {
           const newFilter: Filter = {
@@ -414,19 +429,15 @@ export function AMR_Human_Sparkline2() {
             label: `${typeOption.label}: ${valueOption.label}`
           };
           
-          // Avoid duplicate filters
-          const isDuplicate = activeFilters.some(
-            filter => filter.type === newFilter.type && filter.value === newFilter.value
-          );
-          
-          if (!isDuplicate) {
+          // Check if filter already exists
+          const exists = activeFilters.some(f => f.type === filterType && f.value === filterValue);
+          if (!exists) {
             setActiveFilters([...activeFilters, newFilter]);
           }
         }
         
-        // Reset form
-        setFilterType('');
-        setFilterValue('');
+        setFilterType("");
+        setFilterValue("");
       }
     },
     
@@ -439,9 +450,39 @@ export function AMR_Human_Sparkline2() {
     }
   };
 
-  // Get filter type options
-  const getFilterTypeOptions = () => {
-    return filterTypeOptions;
+  // Get filter value options for selected type
+  const getFilterValueOptionsForType = (type: string): FilterValueOption[] => {
+    return filterValueOptions[type] || [];
+  };
+
+  // Custom tooltip for sparklines
+  const SparklineTooltip = ({ active, payload, label }: any) => {
+    if (active && payload && payload.length) {
+      const data = payload[0].payload;
+      const isLowSample = data.specimens < 30;
+      
+      return (
+        <div className="bg-white border border-gray-300 rounded-lg shadow-lg p-3 text-sm">
+          <div className="font-medium text-gray-900 mb-1">
+            {data.year}
+          </div>
+          <div className="space-y-1">
+            <div style={{ color: getResistanceAlertColor(data.resistance) }}>
+              <span className="font-medium">{data.resistance.toFixed(1)}%</span> resistance
+            </div>
+            <div className="text-gray-600 text-xs">
+              {data.resistant_count || Math.round(data.resistance * data.specimens / 100)}/{data.specimens} isolates
+            </div>
+            {isLowSample && (
+              <div className="text-amber-600 text-xs">
+                ⚠ Low sample size
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return null;
   };
 
   return (
@@ -466,39 +507,6 @@ export function AMR_Human_Sparkline2() {
       </CardHeader>
 
       <CardContent className="space-y-6">
-        {/* Active Filters Display */}
-        {activeFilters.length > 0 && (
-          <div className="mb-[20px] w-full">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium text-gray-700">
-                Active Filters ({activeFilters.length})
-              </span>
-              <button
-                onClick={filterHelpers.clearAllFilters}
-                className="text-sm text-blue-600 hover:text-blue-800 underline"
-              >
-                Clear All
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {activeFilters.map((filter, index) => (
-                <div
-                  key={index}
-                  className="inline-flex items-center gap-1.5 bg-gray-100 text-gray-800 px-2.5 py-1 rounded-full text-xs font-medium"
-                >
-                  <span>{filter.label}</span>
-                  <button
-                    onClick={() => filterHelpers.removeFilter(index)}
-                    className="text-gray-600 hover:text-gray-800 transition-colors"
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* Filter Controls */}
         <div className="mb-6 bg-gray-50 rounded-lg p-4 border">
           <div className="flex items-center gap-4">
@@ -515,7 +523,7 @@ export function AMR_Human_Sparkline2() {
                     className="w-full justify-between text-sm h-10"
                   >
                     {filterType
-                      ? getFilterTypeOptions().find((option) => option.value === filterType)?.label
+                      ? filterTypeOptions.find((option) => option.value === filterType)?.label
                       : "Select filter type..."}
                     <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                   </Button>
@@ -526,7 +534,7 @@ export function AMR_Human_Sparkline2() {
                     <CommandList>
                       <CommandEmpty>No filter type found.</CommandEmpty>
                       <CommandGroup>
-                        {getFilterTypeOptions().map((option) => (
+                        {filterTypeOptions.map((option) => (
                           <CommandItem
                             key={option.value}
                             value={option.value}
@@ -611,186 +619,199 @@ export function AMR_Human_Sparkline2() {
           </div>
         </div>
 
+        {/* Active Filters Display */}
+        {activeFilters.length > 0 && (
+          <div className="mb-[20px] w-full">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm font-medium text-gray-700">
+                Active Filters ({activeFilters.length})
+              </span>
+              <button
+                onClick={filterHelpers.clearAllFilters}
+                className="text-sm text-blue-600 hover:text-blue-800 underline"
+              >
+                Clear All
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {activeFilters.map((filter, index) => (
+                <div
+                  key={index}
+                  className="inline-flex items-center gap-1.5 bg-gray-100 text-gray-800 px-2.5 py-1 rounded-full text-xs font-medium"
+                >
+                  <span>{filter.label}</span>
+                  <button
+                    onClick={() => filterHelpers.removeFilter(index)}
+                    className="text-gray-600 hover:text-gray-800 transition-colors"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Error Display */}
+        {error && (
+          <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg">
+            <AlertCircle className="h-4 w-4 text-red-500" />
+            <span className="text-sm text-red-700">{error}</span>
+          </div>
+        )}
+
         {/* Loading indicator */}
         {isLoading && (
-          <div className="text-center py-4">
-            <div className="text-sm text-gray-500">Loading resistance trend data...</div>
+          <div className="flex items-center justify-center py-12">
+            <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
+            <span className="ml-2 text-gray-500">Loading resistance trend data...</span>
           </div>
         )}
 
         {/* Sparkline Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {sparklineData.map((combo, index) => (
-            <div key={index} className="border rounded-lg p-3 bg-white hover:shadow-md transition-shadow relative">
-              {/* Resistance Percentage - Upper Right Corner */}
-              <div className="absolute top-2 right-2 flex items-center gap-1">
-                <span 
-                  className="text-lg font-bold"
-                  style={{ color: getResistanceAlertColor(combo.currentResistance) }}
-                >
-                  {combo.currentResistance}%
-                </span>
-                <div 
-                  className="text-xs font-medium"
-                  style={{ color: combo.trendInfo.color }}
-                >
-                  {combo.trendInfo.direction === 'increasing' && '↗'}
-                  {combo.trendInfo.direction === 'decreasing' && '↘'}
-                  {combo.trendInfo.direction === 'stable' && '→'}
-                </div>
-              </div>
-
-              {/* Header - Optimized for More Space */}
-              <div className="mb-2 pr-16">
-                <div className="text-sm font-medium text-gray-900 mb-1">
-                  <em>{formatOrganismName(combo.organism)}</em>
-                </div>
-                <div className="text-xs text-gray-600">
-                  vs {combo.antibiotic}
-                </div>
-              </div>
-
-              {/* R% Time Series - Resistance Rate over YEAR_SPEC - Expanded Height */}
-              <div className="h-20 w-full relative">
-                <div className="absolute -left-1 top-0 bottom-0 flex flex-col justify-between text-xs text-gray-400">
-                  <span>100</span>
-                  <span>50</span>
-                  <span>0</span>
-                </div>
-                <div className="ml-6 h-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart 
-                      data={[...combo.trends].sort((a, b) => a.year - b.year)}
-                      margin={{ top: 2, right: 2, left: 2, bottom: 2 }}
+        {!isLoading && sparklineData.length > 0 && (
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              {sparklineData.map((combo, index) => (
+                <div key={index} className="border rounded-lg p-3 bg-white hover:shadow-md transition-shadow relative">
+                  {/* Resistance Percentage - Upper Right Corner */}
+                  <div className="absolute top-2 right-2 flex items-center gap-1">
+                    <span 
+                      className="text-lg font-bold"
+                      style={{ color: getResistanceAlertColor(combo.currentResistance) }}
                     >
-                      <XAxis 
-                        dataKey="year"
-                        type="number"
-                        scale="linear"
-                        domain={['dataMin', 'dataMax']}
-                        hide
-                      />
-                      <YAxis 
-                        domain={[0, 100]}
-                        hide
-                      />
-                      <Line 
-                        type="monotone" 
-                        dataKey="resistance" 
-                        stroke={combo.trendInfo.color}
-                        strokeWidth={2.5}
-                        dot={(props) => {
-                          const { payload, cx, cy, index } = props;
-                          const specimenCount = payload?.total_tested || payload?.specimens || 0;
-                          const isLowSample = specimenCount < 30;
-                          const resistanceValue = payload?.resistance || 0;
-                          
-                          return (
-                            <circle
-                              key={`dot-${combo.organism}-${combo.antibiotic}-${index}`}
-                              cx={cx}
-                              cy={cy}
-                              r={2}
-                              fill={isLowSample ? '#9ca3af' : getResistanceAlertColor(resistanceValue)}
-                              stroke={isLowSample ? '#6b7280' : getResistanceAlertColor(resistanceValue)}
-                              strokeWidth={0.8}
-                              style={{ opacity: isLowSample ? 0.6 : 1 }}
-                            />
-                          );
-                        }}
-                        activeDot={(props) => {
-                          const { payload, cx, cy, index } = props;
-                          const specimenCount = payload?.total_tested || payload?.specimens || 0;
-                          const isLowSample = specimenCount < 30;
-                          const resistanceValue = payload?.resistance || 0;
-                          
-                          return (
-                            <circle
-                              key={`active-dot-${combo.organism}-${combo.antibiotic}-${index}`}
-                              cx={cx}
-                              cy={cy}
-                              r={4}
-                              fill={isLowSample ? '#9ca3af' : getResistanceAlertColor(resistanceValue)}
-                              stroke="#fff"
-                              strokeWidth={2}
-                            />
-                          );
-                        }}
-                        connectNulls={false}
-                      />
-                      <Tooltip
-                        content={({ active, payload, label }) => {
-                          if (active && payload && payload.length) {
-                            const data = payload[0].payload;
-                            const specimenCount = data?.total_tested || data?.specimens || 0;
-                            const resistantCount = data?.resistant_count || data?.resistant || 0;
-                            const resistance = data?.resistance || 0;
-                            const year = data?.year || label;
-                            
-                            return (
-                              <div className="bg-white border border-gray-300 rounded-lg shadow-lg p-3 text-sm">
-                                <div className="font-medium text-gray-900 mb-1">
-                                  {year}
-                                </div>
-                                <div className="space-y-1">
-                                  <div style={{ color: getResistanceAlertColor(resistance) }}>
-                                    <span className="font-medium">{resistance.toFixed(1)}%</span> resistance
-                                  </div>
-                                  <div className="text-gray-600 text-xs">
-                                    {resistantCount}/{specimenCount} isolates
-                                  </div>
-                                  {specimenCount < 30 && (
-                                    <div className="text-amber-600 text-xs">
-                                      ⚠ Low sample size
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          }
-                          return null;
-                        }}
-                        cursor={{ stroke: '#6b7280', strokeWidth: 1, strokeDasharray: '3 3' }}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
+                      {combo.currentResistance.toFixed(1)}%
+                    </span>
+                    <div 
+                      className="text-xs font-medium"
+                      style={{ color: combo.trendInfo.color }}
+                    >
+                      {combo.trendInfo.direction === 'increasing' && '↗'}
+                      {combo.trendInfo.direction === 'decreasing' && '↘'}
+                      {combo.trendInfo.direction === 'stable' && '→'}
+                    </div>
+                  </div>
+
+                  {/* Header - Optimized for More Space */}
+                  <div className="mb-2 pr-16">
+                    <div className="text-sm font-medium text-gray-900 mb-1">
+                      <em>{formatOrganismName(combo.organism)}</em>
+                    </div>
+                    <div className="text-xs text-gray-600">
+                      vs {combo.antibiotic}
+                    </div>
+                  </div>
+
+                  {/* Sparkline Chart */}
+                  <div className="h-20 w-full relative">
+                    <div className="absolute -left-1 top-0 bottom-0 flex flex-col justify-between text-xs text-gray-400">
+                      <span>100</span>
+                      <span>50</span>
+                      <span>0</span>
+                    </div>
+                    <div className="ml-6 h-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart 
+                          data={combo.trends}
+                          margin={{ top: 2, right: 2, left: 2, bottom: 2 }}
+                        >
+                          <XAxis 
+                            dataKey="year"
+                            type="number"
+                            scale="linear"
+                            domain={['dataMin', 'dataMax']}
+                            hide
+                          />
+                          <YAxis 
+                            domain={[0, 100]}
+                            hide
+                          />
+                          <Line 
+                            type="monotone" 
+                            dataKey="resistance" 
+                            stroke={combo.trendInfo.color}
+                            strokeWidth={2.5}
+                            dot={(props) => {
+                              const { payload, cx, cy } = props;
+                              const isLowSample = payload.specimens < 30;
+                              
+                              return (
+                                <circle
+                                  cx={cx}
+                                  cy={cy}
+                                  r={2}
+                                  fill={isLowSample ? '#9ca3af' : getResistanceAlertColor(payload.resistance)}
+                                  stroke={isLowSample ? '#6b7280' : getResistanceAlertColor(payload.resistance)}
+                                  strokeWidth={0.8}
+                                  style={{ opacity: isLowSample ? 0.6 : 1 }}
+                                />
+                              );
+                            }}
+                            activeDot={(props) => {
+                              const { payload, cx, cy } = props;
+                              const isLowSample = payload.specimens < 30;
+                              
+                              return (
+                                <circle
+                                  cx={cx}
+                                  cy={cy}
+                                  r={4}
+                                  fill={isLowSample ? '#9ca3af' : getResistanceAlertColor(payload.resistance)}
+                                  stroke="#fff"
+                                  strokeWidth={2}
+                                />
+                              );
+                            }}
+                            connectNulls={false}
+                          />
+                          <Tooltip content={<SparklineTooltip />} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Time Axis */}
+                  <div className="flex justify-between text-xs text-gray-500 mt-1 ml-6">
+                    <span>{combo.trends[0]?.year}</span>
+                    <span className="text-center flex-1 text-gray-400">R% by Year</span>
+                    <span>{combo.trends[combo.trends.length - 1]?.year}</span>
+                  </div>
                 </div>
+              ))}
+            </div>
+
+            {/* Summary Statistics */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+                <div className="text-2xl font-bold text-red-700">
+                  {sparklineData.filter(combo => combo.trendInfo.direction === 'increasing').length}
+                </div>
+                <div className="text-sm text-red-600">Increasing resistance trends</div>
               </div>
-
-              {/* Time Axis - YEAR_SPEC Range */}
-              <div className="flex justify-between text-xs text-gray-500 mt-1 ml-6">
-                <span>{combo.trends[0]?.year}</span>
-                <span className="text-center flex-1 text-gray-400">R% by YEAR_SPEC</span>
-                <span>{combo.trends[combo.trends.length - 1]?.year}</span>
+              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                <div className="text-2xl font-bold text-green-700">
+                  {sparklineData.filter(combo => combo.trendInfo.direction === 'decreasing').length}
+                </div>
+                <div className="text-sm text-green-600">Decreasing resistance trends</div>
               </div>
-              
-              {/* Data Points Summary */}
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                <div className="text-2xl font-bold text-gray-700">
+                  {sparklineData.filter(combo => combo.trendInfo.direction === 'stable').length}
+                </div>
+                <div className="text-sm text-gray-600">Stable resistance trends</div>
+              </div>
+            </div>
+          </>
+        )}
 
-            </div>
-          ))}
-        </div>
-
-        {/* Summary Statistics */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
-          <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-            <div className="text-2xl font-bold text-red-700">
-              {sparklineData.filter(combo => combo.trendInfo.direction === 'increasing').length}
-            </div>
-            <div className="text-sm text-red-600">Increasing resistance trends</div>
+        {/* No Data State */}
+        {!isLoading && sparklineData.length === 0 && (
+          <div className="text-center py-12 text-gray-500">
+            <AlertCircle className="h-8 w-8 mx-auto mb-2 text-gray-400" />
+            <p>No resistance trend data available</p>
+            <p className="text-sm">Try adjusting your filters or check the data source</p>
           </div>
-          <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-            <div className="text-2xl font-bold text-green-700">
-              {sparklineData.filter(combo => combo.trendInfo.direction === 'decreasing').length}
-            </div>
-            <div className="text-sm text-green-600">Decreasing resistance trends</div>
-          </div>
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <div className="text-2xl font-bold text-gray-700">
-              {sparklineData.filter(combo => combo.trendInfo.direction === 'stable').length}
-            </div>
-            <div className="text-sm text-gray-600">Stable resistance trends</div>
-          </div>
-        </div>
+        )}
 
         {/* Color-Coded Risk Level Legend */}
         <div className="flex items-center gap-8 pt-4">
@@ -811,7 +832,9 @@ export function AMR_Human_Sparkline2() {
         {/* Footer */}
         <div className="pt-4 border-t border-gray-200 m-[0px]">
           <p className="text-xs text-gray-500">
-            Priority pathogen-antibiotic resistance trend monitoring • Five-year surveillance data showing resistance percentage changes over time
+            Priority pathogen-antibiotic resistance trend monitoring • Multi-year surveillance data showing resistance percentage changes over time
+            {activeFilters.length > 0 && ` • Showing filtered data (${sparklineData.length} combinations)`}
+            {activeFilters.length === 0 && ' • Showing all available surveillance data'}
           </p>
         </div>
       </CardContent>

@@ -3,10 +3,9 @@ import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './ui/command';
-import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { Loader2, AlertCircle, ChevronDown, Check } from 'lucide-react';
 import { cn } from './ui/utils';
-import { projectId, publicAnonKey } from '../utils/supabase/info';
 
 interface SIRData {
   name: string;
@@ -38,6 +37,155 @@ interface AntibioticOption {
   count: number;
 }
 
+interface AMRData {
+  success: boolean;
+  data: {
+    nodeId: string;
+    nodeName: string;
+    totalRows: number;
+    columns: string[];
+    rows: Array<{
+      "ROW IDX": number;
+      ORGANISM: string;
+      "AMP ND10"?: string | number;
+      "CTX ND30"?: string | number;
+      "CIP ND5"?: string | number;
+      "GEN ND10"?: string | number;
+      "CAZ ND30"?: string | number;
+      "IPM ND10"?: string | number;
+      "MEM ND10"?: string | number;
+      "VAN ND30"?: string | number;
+      "ERY ND15"?: string | number;
+      "TCY ND30"?: string | number;
+      "OXA ND1"?: string | number;
+      "SXT ND1 2"?: string | number;
+      "AMC ND20"?: string | number;
+      "FOX ND30"?: string | number;
+      [key: string]: any;
+    }>;
+  };
+}
+
+interface Filter {
+  type: string;
+  value: string;
+  label: string;
+}
+
+// Check if an isolate is resistant based on disk diffusion zone diameter
+const isResistant = (zoneDiameter: string | number | undefined, antibiotic: string): boolean => {
+  if (zoneDiameter === undefined || zoneDiameter === '' || zoneDiameter === null) return false;
+  
+  const numericValue = typeof zoneDiameter === 'string' ? parseInt(zoneDiameter) : zoneDiameter;
+  if (isNaN(numericValue)) return false;
+
+  // Resistance breakpoints based on CLSI guidelines (simplified)
+  const resistanceBreakpoints: { [key: string]: number } = {
+    'AMP ND10': 13,  // Ampicillin
+    'CTX ND30': 22,  // Cefotaxime
+    'CIP ND5': 15,   // Ciprofloxacin
+    'GEN ND10': 12,  // Gentamicin
+    'CAZ ND30': 17,  // Ceftazidime
+    'IPM ND10': 19,  // Imipenem
+    'MEM ND10': 19,  // Meropenem
+    'VAN ND30': 14,  // Vancomycin (for Staphylococcus)
+    'ERY ND15': 13,  // Erythromycin
+    'TCY ND30': 14,  // Tetracycline
+    'OXA ND1': 10,   // Oxacillin (MRSA detection)
+    'SXT ND1 2': 10, // Trimethoprim/Sulfamethoxazole
+    'AMC ND20': 13,  // Amoxicillin/Clavulanate
+    'FOX ND30': 14,  // Cefoxitin
+  };
+
+  const breakpoint = resistanceBreakpoints[antibiotic];
+  return breakpoint ? numericValue <= breakpoint : numericValue <= 15; // Default breakpoint
+};
+
+// Check if an isolate is intermediate based on disk diffusion zone diameter
+const isIntermediate = (zoneDiameter: string | number | undefined, antibiotic: string): boolean => {
+  if (zoneDiameter === undefined || zoneDiameter === '' || zoneDiameter === null) return false;
+  
+  const numericValue = typeof zoneDiameter === 'string' ? parseInt(zoneDiameter) : zoneDiameter;
+  if (isNaN(numericValue)) return false;
+
+  // Intermediate breakpoints based on CLSI guidelines (simplified)
+  const intermediateBreakpoints: { [key: string]: { min: number; max: number } } = {
+    'AMP ND10': { min: 14, max: 16 },
+    'CTX ND30': { min: 23, max: 25 },
+    'CIP ND5': { min: 16, max: 20 },
+    'GEN ND10': { min: 13, max: 14 },
+    'CAZ ND30': { min: 18, max: 20 },
+    'IPM ND10': { min: 20, max: 22 },
+    'MEM ND10': { min: 20, max: 22 },
+    'VAN ND30': { min: 15, max: 16 },
+    'ERY ND15': { min: 14, max: 22 },
+    'TCY ND30': { min: 15, max: 18 },
+    'OXA ND1': { min: 11, max: 12 },
+    'SXT ND1 2': { min: 11, max: 15 },
+    'AMC ND20': { min: 14, max: 17 },
+    'FOX ND30': { min: 15, max: 17 },
+  };
+
+  const breakpoint = intermediateBreakpoints[antibiotic];
+  if (!breakpoint) {
+    // Default intermediate range if not specified
+    return numericValue > 15 && numericValue <= 20;
+  }
+  
+  return numericValue >= breakpoint.min && numericValue <= breakpoint.max;
+};
+
+// Get organism display name
+const getOrganismDisplayName = (code: string): string => {
+  const organismMap: { [key: string]: string } = {
+    'eco': 'E. coli',
+    'kpn': 'K. pneumoniae',
+    'pae': 'P. aeruginosa',
+    'sau': 'S. aureus',
+    'efa': 'E. faecalis',
+    'efm': 'E. faecium',
+    'ac-': 'A. baumannii',
+    'spp': 'S. pneumoniae',
+    'sth': 'S. Typhi',
+    'cdf': 'C. difficile',
+    'kox': 'K. oxytoca',
+    'ecl': 'E. cloacae',
+    'ci-': 'Citrobacter spp.',
+    'cdi': 'C. difficile',
+    'xxx': 'Unspecified'
+  };
+  return organismMap[code] || code.toUpperCase();
+};
+
+// Get antibiotic display name
+const getAntibioticDisplayName = (code: string): string => {
+  const antibioticMap: { [key: string]: string } = {
+    'AMP ND10': 'Ampicillin',
+    'CTX ND30': 'Cefotaxime',
+    'CIP ND5': 'Ciprofloxacin',
+    'GEN ND10': 'Gentamicin',
+    'CAZ ND30': 'Ceftazidime',
+    'IPM ND10': 'Imipenem',
+    'MEM ND10': 'Meropenem',
+    'VAN ND30': 'Vancomycin',
+    'ERY ND15': 'Erythromycin',
+    'TCY ND30': 'Tetracycline',
+    'OXA ND1': 'Oxacillin',
+    'SXT ND1 2': 'Trimethoprim/Sulfa',
+    'AMC ND20': 'Amoxicillin/Clavulanate',
+    'FOX ND30': 'Cefoxitin'
+  };
+  return antibioticMap[code] || code;
+};
+
+// Standardized filter options
+const filterTypeOptions = [
+  { value: 'SEX', label: 'Sex' },
+  { value: 'PATIENT_TYPE', label: 'Patient Type' },
+  { value: 'WARD_TYPE', label: 'Ward Type' },
+  { value: 'SPECIMEN_TYPE', label: 'Specimen Type' }
+];
+
 export function AMR_SIR_ProfileChart() {
   const [data, setData] = useState<SIRData[]>([]);
   const [stats, setStats] = useState<SIRStats | null>(null);
@@ -46,8 +194,8 @@ export function AMR_SIR_ProfileChart() {
   const [error, setError] = useState<string | null>(null);
   
   // Selection state
-  const [selectedOrganism, setSelectedOrganism] = useState<string>('sau');
-  const [selectedAntibiotic, setSelectedAntibiotic] = useState<string>('CIP_ND5');
+  const [selectedOrganism, setSelectedOrganism] = useState<string>('eco');
+  const [selectedAntibiotic, setSelectedAntibiotic] = useState<string>('AMP ND10');
   
   // Dropdown state
   const [organismOpen, setOrganismOpen] = useState(false);
@@ -64,217 +212,302 @@ export function AMR_SIR_ProfileChart() {
   const [filterValue, setFilterValue] = useState<string>('');
   const [filterTypeOpen, setFilterTypeOpen] = useState(false);
   const [filterValueOpen, setFilterValueOpen] = useState(false);
-  const [activeFilters, setActiveFilters] = useState<Array<{type: string, value: string, label: string}>>([]);
-  const [filterOptions, setFilterOptions] = useState<Record<string, Array<{value: string, label: string}>>>({});
+  const [activeFilters, setActiveFilters] = useState<Filter[]>([]);
 
-  // Fetch available organisms on component mount
-  useEffect(() => {
-    const fetchOrganisms = async () => {
-      try {
-        setLoadingOrganisms(true);
-        console.log('AMR_SIR_ProfileChart: Fetching available organisms...');
-        
-        const response = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-available-organisms`,
-          {
-            headers: {
-              'Authorization': `Bearer ${publicAnonKey}`,
-              'Content-Type': 'application/json'
-            }
-          }
-        );
-
-        if (response.ok) {
-          const result = await response.json();
-          console.log('AMR_SIR_ProfileChart: Received organisms:', result);
-          
-          if (result.success && result.data.organisms) {
-            setAvailableOrganisms(result.data.organisms);
-          } else {
-            console.error('Failed to fetch organisms:', result.error);
-          }
-        } else {
-          console.error('Organisms request failed:', response.status);
-        }
-      } catch (error) {
-        console.error('Error fetching organisms:', error);
-      } finally {
-        setLoadingOrganisms(false);
-      }
-    };
-
-    fetchOrganisms();
-  }, []);
-
-  // Fetch available antibiotics when organism changes
-  useEffect(() => {
-    const fetchAntibiotics = async () => {
-      if (!selectedOrganism) return;
-      
-      try {
-        setLoadingAntibiotics(true);
-        console.log('AMR_SIR_ProfileChart: Fetching antibiotics for organism:', selectedOrganism);
-        
-        const response = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-available-antibiotics?organism=${selectedOrganism}`,
-          {
-            headers: {
-              'Authorization': `Bearer ${publicAnonKey}`,
-              'Content-Type': 'application/json'
-            }
-          }
-        );
-
-        if (response.ok) {
-          const result = await response.json();
-          console.log('AMR_SIR_ProfileChart: Received antibiotics:', result);
-          
-          if (result.success && result.data.antibiotics) {
-            setAvailableAntibiotics(result.data.antibiotics);
-            
-            // If current antibiotic is not available for this organism, clear selection
-            if (selectedAntibiotic && !result.data.antibiotics.some(ab => ab.value === selectedAntibiotic)) {
-              console.log('Current antibiotic not available for this organism, clearing selection');
-              setSelectedAntibiotic('');
-            }
-          } else {
-            console.error('Failed to fetch antibiotics:', result.error);
-            setAvailableAntibiotics([]);
-          }
-        } else {
-          console.error('Antibiotics request failed:', response.status);
-          setAvailableAntibiotics([]);
-        }
-      } catch (error) {
-        console.error('Error fetching antibiotics:', error);
-        setAvailableAntibiotics([]);
-      } finally {
-        setLoadingAntibiotics(false);
-      }
-    };
-
-    fetchAntibiotics();
-  }, [selectedOrganism]);
-
-  // Filter configurations and options loading
-  const staticFilterConfigs = {
-    riskLevel: {
-      label: 'Risk Level',
-      options: [
-        { value: 'low', label: 'Low Risk (<20%)' },
-        { value: 'moderate', label: 'Moderate Risk (20-39%)' },
-        { value: 'high', label: 'High Risk (≥40%)' }
-      ]
-    }
+  // Mock filter value options
+  const filterValueOptions: Record<string, Array<{value: string, label: string}>> = {
+    'SEX': [
+      { value: 'm', label: 'Male' },
+      { value: 'f', label: 'Female' }
+    ],
+    'PATIENT_TYPE': [
+      { value: 'adu', label: 'Adult' },
+      { value: 'ped', label: 'Pediatric' },
+      { value: 'new', label: 'Newborn' }
+    ],
+    'WARD_TYPE': [
+      { value: 'in', label: 'Inpatient' },
+      { value: 'out', label: 'Outpatient' },
+      { value: 'eme', label: 'Emergency' },
+      { value: 'icu', label: 'ICU' }
+    ],
+    'SPECIMEN_TYPE': [
+      { value: 'ur', label: 'Urine' },
+      { value: 'bl', label: 'Blood' },
+      { value: 'wd', label: 'Wound' },
+      { value: 'st', label: 'Stool' }
+    ]
   };
 
-  // Fetch filter options from server
-  const fetchFilterOptions = async (column: string) => {
+  // Fetch AMR data and calculate available organisms and antibiotics
+  const fetchAMRData = async () => {
     try {
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-filter-options?column=${column}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json'
-          }
-        }
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success && data.options) {
-          return data.options.map((option: string) => ({
-            value: option, // Keep original case for database queries
-            label: option
-          }));
-        }
+      setLoading(true);
+      setError(null);
+      
+      console.log('Fetching AMR data for S/I/R calculations...');
+      
+      const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview');
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
       }
-    } catch (error) {
-      console.error(`Error fetching ${column} options:`, error);
+      
+      const amrData: AMRData = await response.json();
+      console.log('AMR data received for S/I/R calculations:', amrData);
+      
+      if (!amrData.success || !amrData.data || !amrData.data.rows) {
+        throw new Error('Invalid data format from API');
+      }
+
+      const rows = amrData.data.rows;
+      
+      // Calculate available organisms
+      const organismCounts: { [key: string]: number } = {};
+      rows.forEach(row => {
+        const organism = row.ORGANISM;
+        if (organism && organism !== 'xxx' && organism !== '') {
+          organismCounts[organism] = (organismCounts[organism] || 0) + 1;
+        }
+      });
+      
+      const organisms: OrganismOption[] = Object.entries(organismCounts)
+        .map(([code, count]) => ({
+          value: code,
+          label: getOrganismDisplayName(code),
+          count: count
+        }))
+        .sort((a, b) => b.count - a.count);
+      
+      setAvailableOrganisms(organisms);
+      
+      // Calculate available antibiotics for the selected organism
+      if (selectedOrganism) {
+        calculateAvailableAntibiotics(rows, selectedOrganism);
+      }
+      
+      // Calculate specimen stats
+      calculateSpecimenStats(rows);
+      
+      // Calculate S/I/R data if both organism and antibiotic are selected
+      if (selectedOrganism && selectedAntibiotic) {
+        calculateSIRData(rows, selectedOrganism, selectedAntibiotic);
+      }
+      
+    } catch (err) {
+      console.error('Error fetching AMR data:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load AMR data');
+      
+      // Fallback mock data
+      setAvailableOrganisms([
+        { value: 'eco', label: 'E. coli', count: 1500 },
+        { value: 'kpn', label: 'K. pneumoniae', count: 800 },
+        { value: 'sau', label: 'S. aureus', count: 600 },
+        { value: 'pae', label: 'P. aeruginosa', count: 400 }
+      ]);
+      
+      setAvailableAntibiotics([
+        { value: 'AMP ND10', label: 'Ampicillin', count: 1200 },
+        { value: 'CTX ND30', label: 'Cefotaxime', count: 1100 },
+        { value: 'CIP ND5', label: 'Ciprofloxacin', count: 1000 },
+        { value: 'GEN ND10', label: 'Gentamicin', count: 900 }
+      ]);
+      
+      // Mock S/I/R data
+      setData([
+        { name: 'Susceptible', value: 45.2, count: 542, color: '#16a34a' },
+        { name: 'Intermediate', value: 18.7, count: 224, color: '#eab308' },
+        { name: 'Resistant', value: 36.1, count: 433, color: '#dc2626' }
+      ]);
+      
+      setStats({
+        susceptible: 542,
+        intermediate: 224,
+        resistant: 433,
+        total: 1200
+      });
+      
+      setSpecimenStats({ totalSpecimens: 1500 });
+    } finally {
+      setLoading(false);
+      setLoadingOrganisms(false);
     }
-    return [];
   };
 
-  // Load filter options on mount
-  useEffect(() => {
-    const loadFilterOptions = async () => {
-      const amrColumns = ['SEX', 'AGE_CAT', 'PAT_TYPE', 'WARD', 'INSTITUT', 'DEPARTMENT', 'WARD_TYPE', 'SPEC_TYPE', 'LOCAL_SPEC', 'YEAR_SPEC', 'YEAR_REP'];
-      const newFilterOptions: Record<string, Array<{value: string, label: string}>> = {};
+  // Calculate available antibiotics for an organism
+  const calculateAvailableAntibiotics = (rows: any[], organismCode: string) => {
+    const organismRows = rows.filter(row => row.ORGANISM === organismCode);
+    
+    const antibioticCounts: { [key: string]: number } = {};
+    
+    // Common antibiotics to check
+    const commonAntibiotics = [
+      'AMP ND10', 'CTX ND30', 'CIP ND5', 'GEN ND10', 
+      'CAZ ND30', 'IPM ND10', 'MEM ND10', 'VAN ND30',
+      'ERY ND15', 'TCY ND30', 'OXA ND1', 'SXT ND1 2',
+      'AMC ND20', 'FOX ND30'
+    ];
+    
+    commonAntibiotics.forEach(antibiotic => {
+      const testedCount = organismRows.filter(row => 
+        row[antibiotic] !== undefined && 
+        row[antibiotic] !== '' && 
+        row[antibiotic] !== null
+      ).length;
+      
+      if (testedCount > 0) {
+        antibioticCounts[antibiotic] = testedCount;
+      }
+    });
+    
+    const antibiotics: AntibioticOption[] = Object.entries(antibioticCounts)
+      .map(([code, count]) => ({
+        value: code,
+        label: getAntibioticDisplayName(code),
+        count: count
+      }))
+      .sort((a, b) => b.count - a.count);
+    
+    setAvailableAntibiotics(antibiotics);
+  };
 
-      const columnLabels: Record<string, string> = {
-        'SEX': 'Sex',
-        'AGE_CAT': 'Age Category',
-        'PAT_TYPE': 'Patient Type',
-        'WARD': 'Ward',
-        'INSTITUT': 'Institution',
-        'DEPARTMENT': 'Department',
-        'WARD_TYPE': 'Ward Type',
-        'SPEC_TYPE': 'Specimen Type',
-        'LOCAL_SPEC': 'Local Specimen',
-        'YEAR_SPEC': 'Year Specimen Collected',
-        'YEAR_REP': 'Year Reported'
-      };
+  // Calculate specimen statistics
+  const calculateSpecimenStats = (rows: any[]) => {
+    let filteredRows = rows;
 
-      for (const column of amrColumns) {
-        const options = await fetchFilterOptions(column);
-        if (options.length > 0) {
-          newFilterOptions[column.toLowerCase()] = options;
+    // Apply active filters
+    if (activeFilters.length > 0) {
+      filteredRows = filteredRows.filter(row => {
+        return activeFilters.every(filter => {
+          const rowValue = row[filter.type];
+          return rowValue?.toString() === filter.value;
+        });
+      });
+    }
+
+    // Count specimens for selected organism
+    if (selectedOrganism) {
+      const organismSpecimens = filteredRows.filter(row => row.ORGANISM === selectedOrganism).length;
+      setSpecimenStats({ totalSpecimens: organismSpecimens });
+    } else {
+      setSpecimenStats({ totalSpecimens: filteredRows.length });
+    }
+  };
+
+  // Calculate S/I/R data
+  const calculateSIRData = (rows: any[], organismCode: string, antibioticCode: string) => {
+    let filteredRows = rows;
+
+    // Apply active filters
+    if (activeFilters.length > 0) {
+      filteredRows = filteredRows.filter(row => {
+        return activeFilters.every(filter => {
+          const rowValue = row[filter.type];
+          return rowValue?.toString() === filter.value;
+        });
+      });
+    }
+
+    const organismRows = filteredRows.filter(row => row.ORGANISM === organismCode);
+    
+    let susceptible = 0;
+    let intermediate = 0;
+    let resistant = 0;
+    let totalTested = 0;
+
+    organismRows.forEach(row => {
+      const zoneDiameter = row[antibioticCode];
+      
+      // Only count if antibiotic test was performed
+      if (zoneDiameter !== undefined && zoneDiameter !== '' && zoneDiameter !== null) {
+        totalTested++;
+        
+        if (isResistant(zoneDiameter, antibioticCode)) {
+          resistant++;
+        } else if (isIntermediate(zoneDiameter, antibioticCode)) {
+          intermediate++;
+        } else {
+          susceptible++;
         }
       }
-
-      // Add static filters
-      Object.entries(staticFilterConfigs).forEach(([key, config]) => {
-        newFilterOptions[key] = config.options;
-      });
-
-      setFilterOptions(newFilterOptions);
-    };
-
-    loadFilterOptions();
-  }, []);
-
-  // Combined filter configurations
-  const filterConfigs = React.useMemo(() => {
-    const columnLabels: Record<string, string> = {
-      'sex': 'Sex',
-      'age_cat': 'Age Category',
-      'pat_type': 'Patient Type',
-      'ward': 'Ward',
-      'institut': 'Institution',
-      'department': 'Department',
-      'ward_type': 'Ward Type',
-      'spec_type': 'Specimen Type',
-      'local_spec': 'Local Specimen',
-      'year_spec': 'Year Specimen Collected',
-      'year_rep': 'Year Reported',
-      'riskLevel': 'Risk Level'
-    };
-
-    const configs: Record<string, { label: string; options: Array<{value: string, label: string}> }> = {};
-    
-    Object.entries(filterOptions).forEach(([key, options]) => {
-      configs[key] = {
-        label: columnLabels[key] || key,
-        options
-      };
     });
 
-    return configs;
-  }, [filterOptions]);
+    if (totalTested > 0) {
+      const susceptiblePct = (susceptible / totalTested) * 100;
+      const intermediatePct = (intermediate / totalTested) * 100;
+      const resistantPct = (resistant / totalTested) * 100;
+      
+      const chartData: SIRData[] = [
+        {
+          name: 'Susceptible',
+          value: parseFloat(susceptiblePct.toFixed(1)),
+          count: susceptible,
+          color: '#16a34a' // Green
+        },
+        {
+          name: 'Intermediate', 
+          value: parseFloat(intermediatePct.toFixed(1)),
+          count: intermediate,
+          color: '#eab308' // Yellow
+        },
+        {
+          name: 'Resistant',
+          value: parseFloat(resistantPct.toFixed(1)),
+          count: resistant,
+          color: '#dc2626' // Red
+        }
+      ].filter(item => item.count > 0); // Only include categories with data
+      
+      setData(chartData);
+      setStats({
+        susceptible,
+        intermediate,
+        resistant,
+        total: totalTested
+      });
+      
+      console.log('Calculated S/I/R data:', {
+        organism: organismCode,
+        antibiotic: antibioticCode,
+        susceptible,
+        intermediate,
+        resistant,
+        totalTested,
+        chartData
+      });
+    } else {
+      setData([]);
+      setStats(null);
+      setError(`No valid S/I/R data found for ${getOrganismDisplayName(organismCode)} vs ${getAntibioticDisplayName(antibioticCode)}`);
+    }
+  };
+
+  // Fetch data on component mount
+  useEffect(() => {
+    fetchAMRData();
+  }, []);
+
+  // Recalculate when selections change
+  useEffect(() => {
+    if (selectedOrganism) {
+      setLoadingAntibiotics(true);
+      fetchAMRData();
+    }
+  }, [selectedOrganism, selectedAntibiotic, activeFilters]);
 
   // Filter helpers
   const filterHelpers = {
     addFilter: () => {
       if (filterType && filterValue) {
-        const typeConfig = filterConfigs[filterType as keyof typeof filterConfigs];
-        const valueOption = typeConfig?.options.find(opt => opt.value === filterValue);
+        const typeOption = filterTypeOptions.find(opt => opt.value === filterType);
+        const valueOptions = filterValueOptions[filterType] || [];
+        const valueOption = valueOptions.find(opt => opt.value === filterValue);
         
-        if (typeConfig && valueOption) {
-          const newFilter = {
+        if (typeOption && valueOption) {
+          const newFilter: Filter = {
             type: filterType,
             value: filterValue,
-            label: `${typeConfig.label}: ${valueOption.label}`
+            label: `${typeOption.label}: ${valueOption.label}`
           };
           
           // Check if filter already exists
@@ -284,250 +517,46 @@ export function AMR_SIR_ProfileChart() {
           }
         }
         
-        setFilterType('');
-        setFilterValue('');
+        setFilterType("");
+        setFilterValue("");
       }
     },
+    
     removeFilter: (index: number) => {
       setActiveFilters(activeFilters.filter((_, i) => i !== index));
     },
+    
     clearAllFilters: () => {
       setActiveFilters([]);
     }
   };
 
-  // Get filter type options
-  const getFilterTypeOptions = () => {
-    return Object.entries(filterConfigs).map(([key, config]) => ({
-      value: key,
-      label: config.label
-    }));
-  };
-
   // Get filter value options for selected type
   const getFilterValueOptionsForType = (type: string) => {
-    const config = filterConfigs[type as keyof typeof filterConfigs];
-    return config?.options || [];
+    return filterValueOptions[type] || [];
   };
 
-  // Fetch specimen count when organism changes (even without antibiotic)
-  useEffect(() => {
-    const fetchSpecimenData = async () => {
-      if (!selectedOrganism) {
-        setSpecimenStats(null);
-        return;
-      }
-      
-      try {
-        console.log('AMR_SIR_ProfileChart: Fetching specimen count for:', selectedOrganism);
-        
-        // Build query parameters for specimen count
-        const specimenQueryParams = new URLSearchParams({
-          organism: selectedOrganism
-        });
-
-        // Add filter parameters
-        activeFilters.forEach(filter => {
-          // Map filter types to AMR_HH column names
-          const columnMapping: Record<string, string> = {
-            'sex': 'SEX',
-            'age_cat': 'AGE_CAT',
-            'pat_type': 'PAT_TYPE',
-            'ward': 'WARD',
-            'institut': 'INSTITUT',
-            'department': 'DEPARTMENT',
-            'ward_type': 'WARD_TYPE',
-            'spec_type': 'SPEC_TYPE',
-            'local_spec': 'LOCAL_SPEC',
-            'year_spec': 'YEAR_SPEC',
-            'year_rep': 'YEAR_REP'
-          };
-          
-          const columnName = columnMapping[filter.type];
-          if (columnName && filter.type !== 'riskLevel') {
-            const filterValue = String(filter.value).trim();
-            if (filterValue && filterValue !== '') {
-              specimenQueryParams.append(columnName, filterValue);
-            }
-          }
-        });
-
-        const specimenRequestUrl = `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-specimen-count?${specimenQueryParams.toString()}`;
-        
-        const specimenResponse = await fetch(specimenRequestUrl, {
-          headers: {
-            'Authorization': `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json'
-          }
-        });
-
-        if (specimenResponse.ok) {
-          const specimenResult = await specimenResponse.json();
-          console.log('AMR_SIR_ProfileChart: Received specimen data:', specimenResult);
-          
-          if (specimenResult.success && specimenResult.data) {
-            setSpecimenStats({
-              totalSpecimens: specimenResult.data.totalSpecimens
-            });
-          }
-        }
-      } catch (error) {
-        console.error('AMR_SIR_ProfileChart: Error fetching specimen data:', error);
-      }
-    };
-
-    fetchSpecimenData();
-  }, [selectedOrganism, activeFilters]);
-
-  // Fetch S/I/R data when selections change
-  useEffect(() => {
-    const fetchSIRData = async () => {
-      if (!selectedOrganism || !selectedAntibiotic) {
-        setData([]);
-        setStats(null);
-        setLoading(false);
-        return;
-      }
-      
-      try {
-        setLoading(true);
-        setError(null);
-        
-        console.log('AMR_SIR_ProfileChart: Fetching S/I/R data for:', selectedOrganism, '+', selectedAntibiotic);
-        console.log('AMR_SIR_ProfileChart: Active filters:', activeFilters);
-        
-        // Build query parameters including filters
-        const sirQueryParams = new URLSearchParams({
-          organism: selectedOrganism,
-          antibiotic: selectedAntibiotic
-        });
-
-        // Add filter parameters
-        activeFilters.forEach(filter => {
-          // Map filter types to AMR_HH column names
-          const columnMapping: Record<string, string> = {
-            'sex': 'SEX',
-            'age_cat': 'AGE_CAT',
-            'pat_type': 'PAT_TYPE',
-            'ward': 'WARD',
-            'institut': 'INSTITUT',
-            'department': 'DEPARTMENT',
-            'ward_type': 'WARD_TYPE',
-            'spec_type': 'SPEC_TYPE',
-            'local_spec': 'LOCAL_SPEC',
-            'year_spec': 'YEAR_SPEC',
-            'year_rep': 'YEAR_REP'
-          };
-          
-          const columnName = columnMapping[filter.type];
-          if (columnName && filter.type !== 'riskLevel') {
-            const filterValue = String(filter.value).trim();
-            if (filterValue && filterValue !== '') {
-              console.log(`AMR_SIR_ProfileChart: Adding filter param: ${columnName} = ${filterValue}`);
-              sirQueryParams.append(columnName, filterValue);
-            }
-          }
-        });
-
-        const sirRequestUrl = `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-sir-distribution?${sirQueryParams.toString()}`;
-        
-        console.log('AMR_SIR_ProfileChart: S/I/R Request URL:', sirRequestUrl);
-        
-        const sirResponse = await fetch(sirRequestUrl, {
-          headers: {
-            'Authorization': `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json'
-          }
-        });
-
-        if (sirResponse.ok) {
-          const sirResult = await sirResponse.json();
-          console.log('AMR_SIR_ProfileChart: Received S/I/R data:', sirResult);
-          
-          if (sirResult.success && sirResult.data) {
-            const sirStats = sirResult.data;
-            
-            // Calculate percentages (excluding null values)
-            const total = sirStats.susceptible + sirStats.intermediate + sirStats.resistant;
-            
-            if (total > 0) {
-              const susceptiblePct = (sirStats.susceptible / total) * 100;
-              const intermediatePct = (sirStats.intermediate / total) * 100;
-              const resistantPct = (sirStats.resistant / total) * 100;
-              
-              const chartData: SIRData[] = [
-                {
-                  name: 'Susceptible',
-                  value: parseFloat(susceptiblePct.toFixed(1)),
-                  count: sirStats.susceptible,
-                  color: '#16a34a' // Green
-                },
-                {
-                  name: 'Intermediate', 
-                  value: parseFloat(intermediatePct.toFixed(1)),
-                  count: sirStats.intermediate,
-                  color: '#eab308' // Yellow
-                },
-                {
-                  name: 'Resistant',
-                  value: parseFloat(resistantPct.toFixed(1)),
-                  count: sirStats.resistant,
-                  color: '#dc2626' // Red
-                }
-              ].filter(item => item.count > 0); // Only include categories with data
-              
-              setData(chartData);
-              setStats({
-                susceptible: sirStats.susceptible,
-                intermediate: sirStats.intermediate,
-                resistant: sirStats.resistant,
-                total: total
-              });
-              
-              console.log('AMR_SIR_ProfileChart: Processed chart data:', chartData);
-            } else {
-              setError(`No valid S/I/R data found for ${selectedOrganism} vs ${selectedAntibiotic}`);
-            }
-          } else {
-            setError(sirResult.error || 'Failed to fetch S/I/R data');
-          }
-        } else {
-          const sirErrorText = await sirResponse.text();
-          console.error('AMR_SIR_ProfileChart: Server error:', sirResponse.status, sirErrorText);
-          setError(`Server error: ${sirResponse.status}`);
-        }
-      } catch (error) {
-        console.error('AMR_SIR_ProfileChart: Fetch error:', error);
-        setError('Failed to load data');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchSIRData();
-  }, [selectedOrganism, selectedAntibiotic, activeFilters]);
-
-  if (loading) {
+  if (loading && loadingOrganisms) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>S. aureus vs CIP_ND5 - S/I/R Distribution</CardTitle>
+          <CardTitle>Antimicrobial Susceptibility Testing Profiles</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="flex items-center justify-center py-12">
             <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
-            <span className="ml-2 text-gray-600">Loading S/I/R data...</span>
+            <span className="ml-2 text-gray-600">Loading AMR data...</span>
           </div>
         </CardContent>
       </Card>
     );
   }
 
-  if (error) {
+  if (error && !selectedOrganism) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>S. aureus vs CIP_ND5 - S/I/R Distribution</CardTitle>
+          <CardTitle>Antimicrobial Susceptibility Testing Profiles</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="flex items-center justify-center py-12 bg-red-50 border border-red-200 rounded-lg">
@@ -594,6 +623,7 @@ export function AMR_SIR_ProfileChart() {
                             value={organism.value}
                             onSelect={(currentValue) => {
                               setSelectedOrganism(currentValue === selectedOrganism ? "" : currentValue);
+                              setSelectedAntibiotic(""); // Reset antibiotic when organism changes
                               setOrganismOpen(false);
                             }}
                           >
@@ -718,7 +748,7 @@ export function AMR_SIR_ProfileChart() {
                     className="w-full justify-between text-sm h-9"
                   >
                     {filterType
-                      ? getFilterTypeOptions().find((option) => option.value === filterType)?.label
+                      ? filterTypeOptions.find((option) => option.value === filterType)?.label
                       : "Select filter type..."}
                     <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                   </Button>
@@ -729,7 +759,7 @@ export function AMR_SIR_ProfileChart() {
                     <CommandList>
                       <CommandEmpty>No filter type found.</CommandEmpty>
                       <CommandGroup>
-                        {getFilterTypeOptions().map((option, index) => (
+                        {filterTypeOptions.map((option, index) => (
                           <CommandItem
                             key={`type-${option.value}-${index}`}
                             value={option.value}
@@ -859,6 +889,14 @@ export function AMR_SIR_ProfileChart() {
           </div>
         )}
 
+        {/* Error State for S/I/R Data */}
+        {!loading && error && selectedOrganism && selectedAntibiotic && (
+          <div className="flex items-center justify-center py-12 bg-red-50 border border-red-200 rounded-lg">
+            <AlertCircle className="h-6 w-6 text-red-500 mr-2" />
+            <span className="text-red-700">{error}</span>
+          </div>
+        )}
+
         {/* Chart and Filters Layout */}
         {!loading && !error && selectedOrganism && selectedAntibiotic && data.length > 0 && (
           <div className="space-y-4">
@@ -889,7 +927,7 @@ export function AMR_SIR_ProfileChart() {
                     vs
                   </text>
                   <text x="50%" y="55%" textAnchor="middle" dominantBaseline="middle" className="text-sm font-medium fill-gray-700">
-                    {selectedAntibiotic}
+                    {getAntibioticDisplayName(selectedAntibiotic)}
                   </text>
                   <Tooltip
                     formatter={(value: number, name: string, props: any) => [
