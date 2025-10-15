@@ -7,7 +7,6 @@ import { Loader2, AlertCircle, Table, Download, Plus, X, Filter } from 'lucide-r
 import { SearchableSelect } from './SearchableSelect';
 import { Badge } from './ui/badge';
 import { Tooltip as TooltipComponent, TooltipContent, TooltipTrigger } from './ui/tooltip';
-import { projectId, publicAnonKey } from '../utils/supabase/info';
 
 interface PathogenData {
   organism: string;
@@ -109,33 +108,35 @@ export function AMR_Human_Pathogen_RProfile() {
       setFilterValueErrors(prev => ({ ...prev, [columnName]: '' }));
 
       console.log(`Fetching unique values for AMR_HH column: ${columnName}`);
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-filter-values?column=${columnName.toUpperCase()}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json'
-          }
-        }
-      );
+      
+      // Direct API call without authentication
+      const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview');
       
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
-      const data = await response.json();
+      const result = await response.json();
       
-      if (data.error) {
-        throw new Error(data.error);
+      if (!result.success || !result.data?.rows) {
+        throw new Error('Invalid API response structure');
       }
 
-      // Sort values alphabetically and create options
-      const sortedValues = (data.values || []).sort((a: string, b: string) => {
-        // Handle null/empty values
-        if (!a && !b) return 0;
-        if (!a) return 1;
-        if (!b) return -1;
-        return a.toString().localeCompare(b.toString());
+      // Generate unique values from the data
+      const uniqueValues = new Set();
+      result.data.rows.forEach((row: any) => {
+        const value = row[columnName.toUpperCase()];
+        if (value !== undefined && value !== null && value !== '') {
+          uniqueValues.add(value);
+        }
+      });
+
+      // Sort values and create options
+      const sortedValues = Array.from(uniqueValues).sort((a: any, b: any) => {
+        if (typeof a === 'string' && typeof b === 'string') {
+          return a.localeCompare(b);
+        }
+        return String(a).localeCompare(String(b));
       });
 
       const options: FilterValueOption[] = sortedValues.map((value: any) => ({
@@ -151,10 +152,35 @@ export function AMR_Human_Pathogen_RProfile() {
       console.error(`Error fetching filter values for ${columnName}:`, err);
       const errorMessage = err.message || 'Failed to fetch filter values';
       setFilterValueErrors(prev => ({ ...prev, [columnName]: errorMessage }));
-      return [];
+      
+      // Return sample data as fallback
+      return generateSampleFilterValues(columnName);
     } finally {
       setLoadingFilterValues(prev => ({ ...prev, [columnName]: false }));
     }
+  };
+
+  // Generate sample filter values for fallback
+  const generateSampleFilterValues = (columnName: string): FilterValueOption[] => {
+    const sampleData: Record<string, string[]> = {
+      sex: ['Male', 'Female'],
+      age_cat: ['Child', 'Adult', 'Senior', 'Newborn'],
+      pat_type: ['Inpatient', 'Outpatient', 'Emergency', 'ICU'],
+      ward: ['Medical Ward', 'Surgical Ward', 'ICU', 'Emergency', 'Pediatrics'],
+      institut: ['General Hospital', 'Teaching Hospital', 'Private Clinic', 'Community Health Center'],
+      department: ['Medicine', 'Surgery', 'Pediatrics', 'Obstetrics', 'Emergency'],
+      ward_type: ['Medical', 'Surgical', 'ICU', 'Emergency', 'Outpatient'],
+      spec_type: ['Blood', 'Urine', 'Wound', 'Sputum', 'CSF', 'Stool'],
+      local_spec: ['Blood Culture', 'Urine Culture', 'Wound Swab', 'Sputum Sample'],
+      year_spec: ['2023', '2024', '2025'],
+      year_rep: ['2023', '2024', '2025'],
+      organism: ['eco', 'sau', 'kpn', 'pae', 'efa', 'efm', 'spn'],
+      specimen: ['Blood', 'Urine', 'Wound', 'Sputum'],
+      species: ['Human', 'Animal', 'Environmental']
+    };
+
+    const values = sampleData[columnName] || ['Sample Value 1', 'Sample Value 2', 'Sample Value 3'];
+    return values.map(value => ({ value, label: value }));
   };
 
   const getFilterValueOptions = (type: string) => {
@@ -202,76 +228,134 @@ export function AMR_Human_Pathogen_RProfile() {
     setActiveFilters([]);
   };
 
+  // Generate pathogen resistance data from API response
+  const generatePathogenResistanceData = (rows: any[]): PathogenData[] => {
+    const organismStats: Record<string, { resistant: number, total: number }> = {};
+
+    // Calculate resistance statistics for each organism
+    rows.forEach(row => {
+      const organism = row.ORGANISM;
+      const anyR = row.ANY_R; // Assuming ANY_R indicates resistance
+      
+      if (organism) {
+        if (!organismStats[organism]) {
+          organismStats[organism] = { resistant: 0, total: 0 };
+        }
+        
+        organismStats[organism].total++;
+        
+        // Count as resistant if ANY_R is true or has resistance indicators
+        if (anyR === true || anyR === 'TRUE' || anyR === '1') {
+          organismStats[organism].resistant++;
+        }
+      }
+    });
+
+    // Convert to array and calculate resistance rates
+    const processedData = Object.entries(organismStats)
+      .map(([organism, stats]) => {
+        const resistanceRate = stats.total > 0 ? (stats.resistant / stats.total) * 100 : 0;
+        
+        return {
+          organism,
+          organismName: formatOrganismName(organism),
+          resistanceRate,
+          resistantCount: stats.resistant,
+          totalTested: stats.total,
+          color: getResistanceAlertColor(resistanceRate)
+        };
+      })
+      .filter(item => item.totalTested > 30) // Only include organisms with >30 total tested isolates
+      .sort((a, b) => {
+        // First sort alphabetically by organism name
+        return a.organismName.localeCompare(b.organismName);
+      })
+      .sort((a, b) => {
+        // Then sort by resistance rate descending (higher %R first)
+        return b.resistanceRate - a.resistanceRate;
+      });
+
+    return processedData;
+  };
+
+  // Generate mock pathogen resistance data for fallback
+  const generateMockPathogenData = (): PathogenData[] => {
+    const mockOrganisms = [
+      { organism: 'eco', name: 'E. coli', resistant: 450, total: 1200 },
+      { organism: 'sau', name: 'S. aureus', resistant: 300, total: 750 },
+      { organism: 'kpn', name: 'K. pneumoniae', resistant: 340, total: 850 },
+      { organism: 'pae', name: 'P. aeruginosa', resistant: 180, total: 600 },
+      { organism: 'efa', name: 'E. faecalis', resistant: 90, total: 300 },
+      { organism: 'efm', name: 'E. faecium', resistant: 120, total: 250 },
+      { organism: 'spn', name: 'S. pneumoniae', resistant: 75, total: 250 },
+      { organism: 'aba', name: 'A. baumannii', resistant: 200, total: 450 }
+    ];
+
+    return mockOrganisms.map(org => {
+      const resistanceRate = (org.resistant / org.total) * 100;
+      return {
+        organism: org.organism,
+        organismName: org.name,
+        resistanceRate,
+        resistantCount: org.resistant,
+        totalTested: org.total,
+        color: getResistanceAlertColor(resistanceRate)
+      };
+    }).sort((a, b) => b.resistanceRate - a.resistanceRate);
+  };
+
   useEffect(() => {
     const fetchPathogenResistance = async () => {
       try {
         setLoading(true);
         setError(null);
 
-        // Build query parameters for filters
-        const queryParams = new URLSearchParams();
-        
-        // Add all active filters - convert to uppercase to match AMR_HH column names
-        activeFilters.forEach(filter => {
-          queryParams.append(filter.type.toUpperCase(), filter.value);
-        });
-        
         console.log('🔍 Pathogen Resistance Query Debug:');
         console.log('  - Active filters count:', activeFilters.length);
-        console.log('  - Query params string:', queryParams.toString());
         console.log('  - Active filters details:', activeFilters);
 
-        const baseUrl = `https://${projectId}.supabase.co/functions/v1/make-server-2267887d/amr-pathogen-resistance`;
-        const url = queryParams.toString() ? `${baseUrl}?${queryParams.toString()}` : baseUrl;
-
-        const response = await fetch(url, {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json'
-          }
-        });
-
+        // Direct API call without authentication
+        const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview');
+        
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
 
         const result = await response.json();
         
-        if (result.success) {
-          // Process the data to calculate resistance rates for organisms with >30 isolates
-          const processedData = result.data
-            .map((orgData: any) => {
-              const resistanceRate = orgData.total_tested > 0 
-                ? (orgData.resistant_count / orgData.total_tested) * 100 
-                : 0;
-              
-              return {
-                organism: orgData.organism,
-                organismName: formatOrganismName(orgData.organism),
-                resistanceRate: resistanceRate,
-                resistantCount: orgData.resistant_count,
-                totalTested: orgData.total_tested,
-                color: getResistanceAlertColor(resistanceRate)
-              };
-            })
-            .filter(item => item.totalTested > 30) // Only include organisms with >30 total tested isolates
-            .sort((a, b) => {
-              // First sort alphabetically by organism name
-              return a.organismName.localeCompare(b.organismName);
-            })
-            .sort((a, b) => {
-              // Then sort by resistance rate descending (higher %R first)
-              return b.resistanceRate - a.resistanceRate;
+        if (result.success && result.data?.rows) {
+          let filteredRows = result.data.rows;
+
+          // Apply active filters
+          if (activeFilters.length > 0) {
+            filteredRows = result.data.rows.filter((row: any) => {
+              return activeFilters.every(filter => {
+                const columnValue = row[filter.type.toUpperCase()];
+                const filterValue = filter.value === 'null' ? null : filter.value;
+                return columnValue === filterValue;
+              });
             });
+          }
+
+          console.log('🎯 Filtered rows count:', filteredRows.length);
+
+          // Generate pathogen resistance data
+          const processedData = generatePathogenResistanceData(filteredRows);
+          
+          console.log('📈 Processed pathogen resistance data:', processedData);
 
           setData(processedData);
         } else {
-          throw new Error(result.message || 'Failed to fetch pathogen resistance data');
+          throw new Error('Invalid API response structure');
         }
       } catch (err) {
         console.error('Error fetching pathogen resistance data:', err);
-        setError(err instanceof Error ? err.message : 'An error occurred');
+        const errorMessage = err instanceof Error ? err.message : 'An error occurred';
+        setError(errorMessage);
+        
+        // Set fallback mock data
+        const mockData = generateMockPathogenData();
+        setData(mockData);
       } finally {
         setLoading(false);
       }
@@ -337,6 +421,9 @@ export function AMR_Human_Pathogen_RProfile() {
             <div className="text-center">
               <AlertCircle className="h-8 w-8 text-red-500 mx-auto mb-2" />
               <p className="text-sm text-red-600">Error: {error}</p>
+              <p className="text-xs text-gray-500 mt-1">
+                Using sample data. Please check your connection and try again.
+              </p>
             </div>
           </div>
         </CardContent>
@@ -405,7 +492,7 @@ export function AMR_Human_Pathogen_RProfile() {
                     <h3 className="font-semibold text-gray-900 text-sm cursor-help">Filter Pathogen Data:</h3>
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>Dynamic filters from AMR_HH table columns</p>
+                    <p>Dynamic filters from AMR database columns</p>
                   </TooltipContent>
                 </TooltipComponent>
               </div>

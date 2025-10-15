@@ -40,7 +40,7 @@ export function MRSABloodstreamInfections() {
   const [activeFilters, setActiveFilters] = useState<Filter[]>([]);
 
   // Chart data state
-  const [data, setData] = useState<BloodstreamInfectionData>({ resistant: 45, total: 280 }); // Default mock data
+  const [data, setData] = useState<BloodstreamInfectionData>({ resistant: 45, total: 280 });
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [availableColumns, setAvailableColumns] = useState<string[]>([]);
@@ -50,25 +50,36 @@ export function MRSABloodstreamInfections() {
   const [loadingFilterValues, setLoadingFilterValues] = useState<Record<string, boolean>>({});
   const [filterValueErrors, setFilterValueErrors] = useState<Record<string, string>>({});
 
-  // Fetch available columns from the API WITH FALLBACK
+  // Default columns for fallback
+  const defaultColumns = [
+    'ROW IDX', 'ORIGIN', 'COUNTRY A', 'LABORATORY', 'SURV PROG', 'DATA YEAR', 'DATA_REP',
+    'PATIENT ID', 'FIRST NAME', 'LAST NAME', 'SEX', 'AGE', 'DATE OF BIRTH', 'DATE OF ADMISSION',
+    'WARD', 'INSTITUTION', 'DEPARTMENT', 'WARD TYPE', 'PATIENT TYPE', 'SPECIMEN NUM',
+    'SPECIMEN DATE', 'SPECIMEN TYPE', 'SPECIMEN CODE', 'SPECIMEN REAS', 'ISOL NUM',
+    'ORGANISM', 'ORG TYPE', 'SEROTYPE', 'SPECIES', 'BETA LACT', 'CARBAPENEM', 'ESBL',
+    'INDUC CLI', 'MRSA', 'CITY', 'STATE', 'COUNTY', 'ANIM TYPE', 'FOOD', 'FOOD TYPE',
+    'MARKET CAT', 'BRAND', 'PEN ND10', 'ERY ND15', 'TCY ND30', 'CHL ND30', 'NIT ND300',
+    'SSS ND200', 'TOB ND10', 'CLI ND2', 'AMP ND10', 'AMK ND30', 'OXA ND1', 'GEN ND10',
+    'VAN ND30', 'SXT ND1 2', 'FOX ND30', 'OFX ND5', 'CTX ND30', 'CAZ ND30', 'IPM ND10',
+    'AMC ND20', 'TCC ND75', 'CXM ND30', 'CIP ND5', 'NOR ND10', 'ATM ND30', 'RIF ND5',
+    'DOX ND30', 'MNO ND30', 'TEC ND30', 'FEP ND30', 'CTC ND30', 'CCV ND30', 'TIO ND30',
+    'CRO ND30', 'MEM ND10', 'NAL ND30', 'TZP ND100', 'GEH ND120', 'PEN NM', 'CTX NM',
+    'VAN NM', 'PEN NE', 'CTX NE', 'VAN NE', 'CRO NM', 'CIP NM', 'COL NM', 'ERY NM',
+    'GEN NM', 'NAL NM', 'TCY NM', 'COMMENT'
+  ];
+
+  // Fetch available columns from the API with fallback
   const fetchAvailableColumns = async (): Promise<string[]> => {
     try {
       console.log('Fetching available columns from API...');
-      
-      // Add timeout to avoid hanging requests
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
       
       const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
-        },
-        signal: controller.signal
+        }
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -84,24 +95,7 @@ export function MRSABloodstreamInfections() {
       }
     } catch (error) {
       console.error('Error fetching available columns:', error);
-      
-      // RETURN DEFAULT COLUMNS LIKE THE HEATMAP DOES
-      return [
-        'ROW IDX', 'ORIGIN', 'COUNTRY A', 'LABORATORY', 'SURV PROG', 'DATA YEAR', 'DATA_REP',
-        'PATIENT ID', 'FIRST NAME', 'LAST NAME', 'SEX', 'AGE', 'DATE OF BIRTH', 'DATE OF ADMISSION',
-        'WARD', 'INSTITUTION', 'DEPARTMENT', 'WARD TYPE', 'PATIENT TYPE', 'SPECIMEN NUM',
-        'SPECIMEN DATE', 'SPECIMEN TYPE', 'SPECIMEN CODE', 'SPECIMEN REAS', 'ISOL NUM',
-        'ORGANISM', 'ORG TYPE', 'SEROTYPE', 'SPECIES', 'BETA LACT', 'CARBAPENEM', 'ESBL',
-        'INDUC CLI', 'MRSA', 'CITY', 'STATE', 'COUNTY', 'ANIM TYPE', 'FOOD', 'FOOD TYPE',
-        'MARKET CAT', 'BRAND', 'PEN ND10', 'ERY ND15', 'TCY ND30', 'CHL ND30', 'NIT ND300',
-        'SSS ND200', 'TOB ND10', 'CLI ND2', 'AMP ND10', 'AMK ND30', 'OXA ND1', 'GEN ND10',
-        'VAN ND30', 'SXT ND1 2', 'FOX ND30', 'OFX ND5', 'CTX ND30', 'CAZ ND30', 'IPM ND10',
-        'AMC ND20', 'TCC ND75', 'CXM ND30', 'CIP ND5', 'NOR ND10', 'ATM ND30', 'RIF ND5',
-        'DOX ND30', 'MNO ND30', 'TEC ND30', 'FEP ND30', 'CTC ND30', 'CCV ND30', 'TIO ND30',
-        'CRO ND30', 'MEM ND10', 'NAL ND30', 'TZP ND100', 'GEH ND120', 'PEN NM', 'CTX NM',
-        'VAN NM', 'PEN NE', 'CTX NE', 'VAN NE', 'CRO NM', 'CIP NM', 'COL NM', 'ERY NM',
-        'GEN NM', 'NAL NM', 'TCY NM', 'COMMENT'
-      ];
+      return defaultColumns;
     }
   };
 
@@ -120,7 +114,7 @@ export function MRSABloodstreamInfections() {
       }));
   };
 
-  // Generate sample filter values for fallback (IMPORTANT - LIKE HEATMAP)
+  // Generate sample filter values for fallback
   const generateSampleFilterValues = (columnName: string): FilterValueOption[] => {
     const sampleData: Record<string, string[]> = {
       sex: ['Male', 'Female'],
@@ -141,9 +135,8 @@ export function MRSABloodstreamInfections() {
     return values.map(value => ({ value, label: value }));
   };
 
-  // Fetch filter values from the API data WITH PROPER FALLBACK
+  // Fetch filter values from the API data with fallback
   const fetchFilterValues = async (columnName: string) => {
-    // Return cached values if available
     if (filterValueCache[columnName]) {
       return filterValueCache[columnName];
     }
@@ -154,21 +147,13 @@ export function MRSABloodstreamInfections() {
 
       console.log(`Fetching unique values for column: ${columnName}`);
       
-      // Add timeout
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-      
-      // Fetch data from the API
       const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
-        },
-        signal: controller.signal
+        }
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -207,6 +192,15 @@ export function MRSABloodstreamInfections() {
         });
       });
 
+      // Add null option if there are null values
+      const hasNullValues = data.data.rows.some((row: any) => row[columnName.toUpperCase()] === null || row[columnName.toUpperCase()] === '');
+      if (hasNullValues) {
+        options.unshift({
+          value: 'null',
+          label: '(Empty/Null)'
+        });
+      }
+
       // Cache the results
       setFilterValueCache(prev => ({ ...prev, [columnName]: options }));
       
@@ -216,7 +210,6 @@ export function MRSABloodstreamInfections() {
       const errorMessage = 'Using sample filter data';
       setFilterValueErrors(prev => ({ ...prev, [columnName]: errorMessage }));
       
-      // RETURN SAMPLE DATA AS FALLBACK - LIKE THE HEATMAP DOES
       const sampleOptions = generateSampleFilterValues(columnName);
       setFilterValueCache(prev => ({ ...prev, [columnName]: sampleOptions }));
       return sampleOptions;
@@ -229,7 +222,14 @@ export function MRSABloodstreamInfections() {
     return filterValueCache[type] || [];
   };
 
-  // Generate comprehensive mock data for fallback
+  // Load filter values when filter type changes
+  useEffect(() => {
+    if (filterType && !filterValueCache[filterType] && !loadingFilterValues[filterType]) {
+      fetchFilterValues(filterType);
+    }
+  }, [filterType]);
+
+  // Generate mock data for fallback
   const generateMockData = (): BloodstreamInfectionData => {
     return {
       resistant: 45,
@@ -237,7 +237,50 @@ export function MRSABloodstreamInfections() {
     };
   };
 
-  // Fetch and process MRSA data WITH PROPER FALLBACK
+  // Check if S. aureus isolate is MRSA based on oxacillin resistance
+  const isMRSA = (row: any): boolean => {
+    const oxaValue = row.OXA;
+    if (oxaValue && !isNaN(oxaValue)) {
+      const zoneDiameter = parseInt(oxaValue);
+      // MRSA breakpoint: ≤13mm zone diameter indicates resistance
+      return zoneDiameter <= 13;
+    }
+    
+    // Fallback: check MRSA column if available
+    return row.MRSA === 'TRUE' || row.MRSA === 'true' || row.MRSA === true;
+  };
+
+  // Check if specimen is blood-related
+  const isBloodSpecimen = (row: any): boolean => {
+    const specType = row.SPEC_TYPE?.toLowerCase();
+    const specCode = row.SPECIMEN_CODE?.toLowerCase();
+    
+    return (
+      specType === 'blood' || 
+      specType === 'bl' ||
+      specCode === 'blood' ||
+      specCode === 'bl' ||
+      (row.SPECIMEN_NUM && row.SPECIMEN_NUM.toString().toLowerCase().includes('b')) ||
+      false
+    );
+  };
+
+  // Apply active filters to data
+  const applyFilters = (data: any[]): any[] => {
+    if (activeFilters.length === 0) {
+      return data;
+    }
+
+    return data.filter(row => {
+      return activeFilters.every(filter => {
+        const columnValue = row[filter.type.toUpperCase()];
+        const filterValue = filter.value === 'null' ? null : filter.value;
+        return columnValue === filterValue;
+      });
+    });
+  };
+
+  // Fetch and process MRSA data
   const fetchBloodstreamData = async () => {
     try {
       setLoading(true);
@@ -245,21 +288,13 @@ export function MRSABloodstreamInfections() {
       
       console.log('Fetching MRSA bloodstream infection data from API...');
       
-      // Add timeout
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
-      
-      // Fetch data from the API
       const response = await fetch('https://backend.ajhiveprojects.com/v1/amr-overview', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
-        },
-        signal: controller.signal
+        }
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -271,38 +306,41 @@ export function MRSABloodstreamInfections() {
         throw new Error('Invalid API response structure');
       }
 
-      // Process the real data
-      const filteredData = result.data.rows.filter(row => 
-        row.ORGANISM?.toLowerCase() === 'sau' && 
-        (row.SPEC_TYPE?.toLowerCase() === 'blood' || row.SPECIMEN_CODE?.toLowerCase() === 'blood')
-      );
-      
-      const mrsaCases = filteredData.filter(row => 
-        row.MRSA === 'TRUE' || row.OXA <= 13
-      ).length;
+      console.log(`Processing ${result.data.rows.length} records for MRSA BSI...`);
+
+      // Apply filters first
+      let filteredData = applyFilters(result.data.rows);
+      console.log(`After filters: ${filteredData.length} records`);
+
+      // Filter for S. aureus blood isolates
+      const saBloodIsolates = filteredData.filter(row => {
+        const organism = row.ORGANISM?.toLowerCase();
+        return organism === 'sau' && isBloodSpecimen(row);
+      });
+
+      console.log(`S. aureus blood isolates: ${saBloodIsolates.length}`);
+
+      // Count MRSA cases
+      const mrsaCases = saBloodIsolates.filter(isMRSA).length;
+      console.log(`MRSA cases: ${mrsaCases}`);
 
       const processedData: BloodstreamInfectionData = {
         resistant: mrsaCases,
-        total: filteredData.length
+        total: saBloodIsolates.length
       };
       
+      console.log('Processed MRSA BSI data:', processedData);
       setData(processedData);
 
     } catch (err) {
       console.error('Error processing MRSA bloodstream infection data:', err);
       
-      // USE MOCK DATA AS FALLBACK - LIKE THE HEATMAP DOES
+      // Use mock data as fallback
       const mockData = generateMockData();
       setData(mockData);
       
-      // Set informative error message
-      if (err.name === 'AbortError') {
-        setError('Request timeout. Using sample MRSA data.');
-      } else if (err instanceof TypeError) {
-        setError('Network error. Using sample MRSA data.');
-      } else {
-        setError('Using sample MRSA data. Please check your connection for live data.');
-      }
+      const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
+      setError(`Using sample MRSA data. ${errorMessage}`);
     } finally {
       setLoading(false);
     }
@@ -328,7 +366,6 @@ export function MRSABloodstreamInfections() {
         
       } catch (error) {
         console.error('Error loading initial data:', error);
-        // STILL SET MOCK DATA EVEN IF INITIAL LOAD FAILS
         setData(generateMockData());
         setLoading(false);
       }
@@ -337,8 +374,12 @@ export function MRSABloodstreamInfections() {
     loadInitialData();
   }, []);
 
-  // Rest of your component remains the same...
-  // [Keep all your existing filter helpers, calculateResistanceRate, getAlertLevel, etc.]
+  // Reload data when filters change
+  useEffect(() => {
+    if (availableColumns.length > 0) {
+      fetchBloodstreamData();
+    }
+  }, [activeFilters]);
 
   // Filter helpers
   const filterHelpers = {
@@ -379,7 +420,7 @@ export function MRSABloodstreamInfections() {
   // Calculate metrics
   const calculateResistanceRate = () => {
     if (data.total === 0) return 0;
-    return Math.round((data.resistant / data.total) * 100);
+    return (data.resistant / data.total) * 100;
   };
 
   const getAlertLevel = (rate: number) => {
@@ -402,9 +443,28 @@ export function MRSABloodstreamInfections() {
   const alertColor = getAlertColor(alertLevel);
 
   const chartData = [
-    { name: 'Resistant', value: data.resistant, color: alertColor },
-    { name: 'Susceptible', value: data.total - data.resistant, color: '#e5e7eb' }
+    { name: 'MRSA', value: data.resistant, color: alertColor },
+    { name: 'MSSA', value: data.total - data.resistant, color: '#e5e7eb' }
   ];
+
+  // Custom tooltip component
+  const CustomTooltip = ({ active, payload }: any) => {
+    if (active && payload && payload.length) {
+      const data = payload[0].payload;
+      return (
+        <div className="bg-white p-3 border border-gray-200 rounded-lg shadow-lg">
+          <p className="font-semibold text-gray-900">{data.name}</p>
+          <p className="text-sm text-gray-600">
+            <span className="font-medium">{data.value.toLocaleString()}</span> cases
+          </p>
+          <p className="text-sm text-gray-600">
+            <span className="font-medium">{((data.value / data.total) * 100).toFixed(1)}%</span> of total
+          </p>
+        </div>
+      );
+    }
+    return null;
+  };
 
   // Generate filter type options based on available columns
   const filterTypeOptions = generateFilterTypeOptions(availableColumns);
@@ -427,6 +487,16 @@ export function MRSABloodstreamInfections() {
         </div>
         <p className="text-sm text-gray-600 m-[0px]">
           Proportion of patients with bloodstream infections due to methicillin-resistant S. aureus • Hospital-acquired infection surveillance
+          {activeFilters.length > 0 && (
+            <span className="font-medium text-blue-600 ml-1">
+              (Filtered: {activeFilters.length} filter{activeFilters.length === 1 ? '' : 's'})
+            </span>
+          )}
+          {loading && (
+            <span className="ml-2 text-gray-500 italic">
+              (Updating...)
+            </span>
+          )}
         </p>
       </CardHeader>
 
@@ -536,13 +606,14 @@ export function MRSABloodstreamInfections() {
         )}
 
         {/* Main Content */}
-        {loading && (
+        {loading ? (
           <div className="flex items-center justify-center h-64">
-            <div className="text-gray-500">Loading MRSA bloodstream infection data...</div>
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+              <div className="text-gray-500">Loading MRSA bloodstream infection data...</div>
+            </div>
           </div>
-        )}
-
-        {!loading && (
+        ) : (
           <div className="space-y-4">
             {/* Chart and Legend Layout */}
             <div className="flex gap-6">
@@ -566,41 +637,43 @@ export function MRSABloodstreamInfections() {
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
-                    <text x="35%" y="50%" textAnchor="middle" dominantBaseline="middle" className="text-sm font-medium fill-gray-700">
-                      MRSA BSI
+                    <text 
+                      x="35%" 
+                      y="50%" 
+                      textAnchor="middle" 
+                      dominantBaseline="middle" 
+                      className="text-sm font-medium fill-gray-700"
+                    >
+                      {resistanceRate.toFixed(1)}% MRSA
                     </text>
-                    <Tooltip 
-                      formatter={(value: number) => [value, 'Count']}
-                      labelFormatter={(label) => `${label} Cases`}
-                    />
+                    <Tooltip content={<CustomTooltip />} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
 
               {/* Legend */}
-              <div className="lg:col-span-2 space-y-2 my-[25px] mx-[0px] mt-[100px] mr-[0px] mb-[20px] ml-[0px] px-[0px] py-[5px]">
+              <div className="w-80 flex-shrink-0 space-y-2 my-[25px] mx-[0px] mt-[100px] mr-[0px] mb-[20px] ml-[0px] px-[0px] py-[5px]">
                 <h4 className="font-medium mb-4">
                   MRSA Distribution
                   <span className="text-sm font-normal text-gray-500 ml-2">
                     (Bloodstream Infections)
                   </span>
                 </h4>
+                
                 <div className="flex items-start justify-between rounded mx-[0px] my-[2px] mt-[0px] mr-[0px] mb-[2px] ml-[0px] px-[8px] py-[4px] bg-gray-50">
                   <div className="flex items-start gap-3 flex-1">
                     <div className="w-3 h-3 rounded-full flex-shrink-0 mt-0.5 bg-gray-600" />
                     <span className="text-gray-700 text-sm truncate min-w-0">
-                      Total BSI S. aureus Isolated Tested
+                      Total S. aureus BSI Cases
                     </span>
                   </div>
                   <div className="text-right flex-shrink-0 ml-2">
                     <div className="text-sm font-semibold">
-                      100%
-                    </div>
-                    <div className="text-xs text-gray-500">
-                      {data.total} isolates
+                      {data.total}
                     </div>
                   </div>
                 </div>
+
                 <div className="flex items-start justify-between rounded mx-[0px] my-[2px] mt-[0px] mr-[0px] mb-[2px] ml-[0px] px-[8px] py-[4px]">
                   <div className="flex items-start gap-3 flex-1">
                     <div 
@@ -613,28 +686,27 @@ export function MRSABloodstreamInfections() {
                   </div>
                   <div className="text-right flex-shrink-0 ml-2">
                     <div className="text-sm font-semibold">
-                      {resistanceRate.toFixed(1)}%
+                      {data.resistant}
                     </div>
                     <div className="text-xs text-gray-500">
-                      {data.resistant} cases
+                      {resistanceRate.toFixed(1)}%
                     </div>
                   </div>
                 </div>
+
                 <div className="flex items-start justify-between rounded mx-[0px] my-[2px] mt-[0px] mr-[0px] mb-[2px] ml-[0px] px-[8px] py-[4px]">
                   <div className="flex items-start gap-3 flex-1">
-                    <div 
-                      className="w-3 h-3 rounded-full flex-shrink-0 mt-0.5 bg-gray-200"
-                    />
+                    <div className="w-3 h-3 rounded-full flex-shrink-0 mt-0.5 bg-gray-200" />
                     <span className="text-gray-700 text-sm truncate min-w-0">
                       MSSA (Susceptible) Cases
                     </span>
                   </div>
                   <div className="text-right flex-shrink-0 ml-2">
                     <div className="text-sm font-semibold">
-                      {(100 - resistanceRate).toFixed(1)}%
+                      {data.total - data.resistant}
                     </div>
                     <div className="text-xs text-gray-500">
-                      {data.total - data.resistant} cases
+                      {(100 - resistanceRate).toFixed(1)}%
                     </div>
                   </div>
                 </div>
@@ -651,9 +723,23 @@ export function MRSABloodstreamInfections() {
                       {alertLevel === 'medium' && <AlertTriangle className="h-4 w-4" />}
                       {alertLevel.charAt(0).toUpperCase() + alertLevel.slice(1)} Alert Level
                     </div>
+                    <p className="text-xs text-gray-500 mt-2">
+                      {alertLevel === 'high' && 'Immediate intervention recommended'}
+                      {alertLevel === 'medium' && 'Enhanced surveillance recommended'}
+                      {alertLevel === 'low' && 'Current control measures effective'}
+                    </p>
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Footer Information */}
+            <div className="mt-6 pt-4 border-t border-gray-200">
+              <p className="text-xs text-gray-500">
+                MRSA detection based on oxacillin disk diffusion (≤13mm zone diameter) or MRSA field. 
+                Bloodstream infections identified from blood specimens and S. aureus isolates.
+                {data.total === 0 && ' No S. aureus bloodstream infections found in current dataset.'}
+              </p>
             </div>
           </div>
         )}
